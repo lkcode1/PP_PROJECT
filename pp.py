@@ -594,11 +594,38 @@ def audit_and_clean():
                             f"{total:,}"
                         )
 
-    repeated_groups = sum(
-        1
-        for count in answer_fingerprints.values()
-        if count > 1
-    )
+    dedup.close()
+
+    repeated_groups = sum(1 for count in answer_fingerprints.values() if count > 1)
+    category_total = sum(categories.values())
+    largest_category_share = max(categories.values()) / category_total if category_total else 1.0
+    required_domains = {
+        "math", "programming", "operating_systems", "networking",
+        "reasoning", "science", "writing", "conversation",
+        "planning", "cybersecurity"
+    }
+    domain_minimum = 100
+    small_domains = {
+        name: categories.get(name, 0)
+        for name in sorted(required_domains)
+        if categories.get(name, 0) < domain_minimum
+    }
+    domains_meeting_threshold = sum(1 for value in categories.values() if value >= domain_minimum)
+    quality_gate = {
+        "passed": (
+            category_total >= 1000
+            and domains_meeting_threshold >= 6
+            and largest_category_share <= 0.70
+        ),
+        "minimum_total_records": 1000,
+        "minimum_records_per_domain": domain_minimum,
+        "minimum_domains_meeting_threshold": 6,
+        "maximum_single_domain_share": 0.70,
+        "largest_category_share": round(largest_category_share, 6),
+        "domains_meeting_threshold": domains_meeting_threshold,
+        "small_or_missing_domains": small_domains,
+        "scope": "Structural distribution gate only; it does not prove factual correctness."
+    }
 
     report = {
         "version": VERSION,
@@ -629,14 +656,12 @@ def audit_and_clean():
             ),
         },
         "duplicate_detection": {
-            "algorithm": "Bloom filter",
-            "bits_per_item": 12,
-            "hash_probes": 7,
-            "warning": (
-                "Bloom filters can produce false positives. "
-                "Some unique records may be filtered."
-            ),
+            "algorithm": "SQLite exact SHA-256 unique index",
+            "false_positive_rate": 0,
+            "count_key": "normalized instruction + normalized answer",
+            "note": "Exact pair duplicates are removed; paraphrases are not automatically considered duplicates."
         },
+        "quality_gate": quality_gate,
         "outputs": {
             "train": str(
                 train_path.relative_to(ROOT)
@@ -678,6 +703,9 @@ def audit_and_clean():
     )
 
     log(f"Report: {report_path}")
+    log(f"DATA QUALITY GATE: {'PASS' if quality_gate['passed'] else 'FAIL'}")
+    if not quality_gate["passed"]:
+        log("Training is blocked until domain balance and minimum coverage pass.")
 
     return report
 
@@ -1644,12 +1672,27 @@ def main():
         "all",
     ):
 
-        audit_and_clean()
+        audit_report = audit_and_clean()
+        if not audit_report.get("quality_gate", {}).get("passed", False):
+            raise RuntimeError(
+                "DATA AUDIT FAILED QUALITY GATE. "
+                "The report was saved; training must not proceed."
+            )
 
     if args.mode in (
         "train",
         "all",
     ):
+
+        audit_report_path = REPORT_DIR / "DATA_AUDIT_REPORT.json"
+        if not audit_report_path.exists():
+            raise RuntimeError("DATA_AUDIT_REPORT.json is missing; run audit before training.")
+        audit_report = json.loads(audit_report_path.read_text(encoding="utf-8"))
+        if not audit_report.get("quality_gate", {}).get("passed", False):
+            raise RuntimeError(
+                "TRAINING BLOCKED: data quality gate failed. "
+                "Fix domain balance and quality before training."
+            )
 
         selected_tiers = (
             ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX", "TITAN", "APEX", "FRONTIER", "OMNI", "SUPREME"]

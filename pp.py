@@ -25,7 +25,8 @@ import re
 from collections import Counter
 from pathlib import Path
 
-VERSION = "PP-TRAIN-2.4"
+VERSION = "PP-TRAIN-2.5"
+MAX_RECORDS_PER_CATEGORY = 1000
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -501,6 +502,11 @@ def audit_and_clean():
                         counts[reason] += 1
                         continue
 
+                    category_name = record["category"]
+                    if categories[category_name] >= MAX_RECORDS_PER_CATEGORY:
+                        counts["category_cap_excluded"] += 1
+                        continue
+
                     canonical = (
                         record["instruction"]
                         .strip()
@@ -660,6 +666,11 @@ def audit_and_clean():
                 "This is a sample statistic, "
                 "not an exact count for the full dataset."
             ),
+        },
+        "category_balancing": {
+            "algorithm": "deterministic first-valid-record cap per normalized category",
+            "maximum_records_per_category": MAX_RECORDS_PER_CATEGORY,
+            "note": "Original inputs are unchanged. Excess records are excluded only from the derived training split."
         },
         "duplicate_detection": {
             "algorithm": "SQLite exact SHA-256 unique index",

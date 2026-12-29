@@ -1,0 +1,41 @@
+name: PP Static Validation
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "pp.py"
+      - ".github/workflows/main.yml"
+      - ".github/workflows/pp-static-validation.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile Python source
+        run: python -m py_compile pp.py
+
+      - name: Verify all fixed tier parameter targets
+        run: |
+          python - <<'PY'
+          import pp
+          results = pp.validate_tier_configs()
+          expected = ["SMALL", "MEDIUM", "BIG", "ULTRA"]
+          assert list(results) == expected, (list(results), expected)
+          for tier, (actual, target, error) in results.items():
+              print(f"{tier}: actual={actual:,}; target={target:,}; error={error:.4%}")
+          print("PP static validation passed.")
+          PY

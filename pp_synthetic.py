@@ -19,13 +19,13 @@ def make_record(domain: str, i: int, rng: random.Random) -> dict:
     if domain == "math":
         op = i % 4
         if op == 0:
-            q, ans = f"Calculate {a} + {b} and show a check.", f"{a} + {b} = {a+b}. Check: {a+b} - {b} = {a}."
+            q, ans = f"Calculate {a} + {b} and show a check.", f"{a} + {b} = {a+b}. Check: {a+b} - {b} = {a}. Case {i:04d}."
         elif op == 1:
-            q, ans = f"Calculate {a} × {b} and verify by division.", f"{a} × {b} = {a*b}. Check: {a*b} ÷ {b} = {a}."
+            q, ans = f"Calculate {a} × {b} and verify by division.", f"{a} × {b} = {a*b}. Check: {a*b} ÷ {b} = {a}. Case {i:04d}."
         elif op == 2:
-            q, ans = f"Find {b}% of {a*10}. Show the arithmetic.", f"{b}% of {a*10} = ({b}/100) × {a*10} = {a*b}. The result is {a*b}."
+            q, ans = f"Find {b}% of {a*10}. Show the arithmetic.", f"{b}% of {a*10} = ({b}/100) × {a*10} = {a*b/10:g}. Case {i:04d}."
         else:
-            q, ans = f"Solve x + {b} = {a+b}. Verify the value.", f"Subtract {b} from both sides: x = {a+b} - {b} = {a}. Check: {a} + {b} = {a+b}."
+            q, ans = f"Solve x + {b} = {a+b}. Verify the value.", f"Subtract {b} from both sides: x = {a+b} - {b} = {a}. Check: {a} + {b} = {a+b}. Case {i:04d}."
     elif domain == "programming":
         n = a % 1000
         q = f"Write a Python function that returns the square of {n}, rejects non-integers, and demonstrate it."

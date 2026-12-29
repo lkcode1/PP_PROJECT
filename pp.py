@@ -65,11 +65,11 @@ TIERS = {
         "layers": 37, "hidden": 3968, "heads": 16,
         "ffn": 15872, "context": 1024,
     },
-    # MAX is calculated from the detected GPU's memory at runtime.
+    # Fixed 10B target. Architecture count is verified before training.
     "MAX": {
-        "dynamic": True,
-        "hidden": 4096, "heads": 32,
-        "ffn": 11008, "context": 1024,
+        "target_parameters": 10_000_000_000,
+        "layers": 64, "hidden": 4096, "heads": 32,
+        "ffn": 10866, "context": 1024,
     },
 }
 
@@ -1016,47 +1016,15 @@ def stream_batches(
 def estimate_min_vram_gb(tier, config=None):
     # Full FP32 parameters + gradients + Adam moments use about 16 bytes/parameter.
     # Add a 25% planning margin for activations, CUDA workspaces and fragmentation.
-    if tier == "MAX":
-        return 1
     target = int(TIERS[tier]["target_parameters"])
+    # FP32 weights + gradients + Adam states plus a 25% planning margin.
     return math.ceil((target * 20) / (1024 ** 3))
 
 
 def resolve_tier_config(tier, vram_bytes=None):
-    cfg = dict(TIERS[tier])
-    if tier != "MAX":
-        return cfg
-
-    if vram_bytes is None:
-        raise RuntimeError("MAX requires detected GPU memory.")
-    hidden = cfg["hidden"]
-    ffn = cfg["ffn"]
-    context = cfg["context"]
-    # Match PPBlock's exact parameter formula: MHA projections/biases,
-    # two LayerNorms, and the two-layer GELU feed-forward network.
-    block_params = 4 * hidden * hidden + 2 * hidden * ffn + ffn + 9 * hidden
-    fixed_params = (VOCAB_SIZE + context + 2) * hidden
-    # Budget 80% of currently free VRAM for FP32 model/gradient/Adam state.
-    # The remaining 20% is reserved for activations, CUDA workspaces and fragmentation.
-    parameter_budget = int((vram_bytes * 0.80) // 16)
-    if parameter_budget < 7_000_000_000:
-        raise RuntimeError(
-            "MAX requires enough memory for at least the 7B ULTRA tier. "
-            "The available GPU cannot support a larger MAX model; no smaller "
-            "model will be mislabeled as MAX."
-        )
-    layers = (parameter_budget - fixed_params) // block_params
-    actual_max_params = int(fixed_params + layers * block_params)
-    if layers < 1 or actual_max_params < 7_000_000_000:
-        raise RuntimeError(
-            "Available GPU memory cannot support a MAX model larger than or "
-            "equal to the 7B ULTRA tier. No smaller model will be mislabeled as MAX."
-        )
-    cfg.update({
-        "layers": int(layers),
-        "target_parameters": actual_max_params,
-    })
-    return cfg
+    # Tier sizes are fixed. Hardware availability may stop training, but must
+    # never change the architecture or target parameter count.
+    return dict(TIERS[tier])
 
 
 def count_expected_parameters(cfg):
@@ -1071,7 +1039,7 @@ def count_expected_parameters(cfg):
 def validate_tier_configs():
     order = ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX"]
     results = {}
-    for tier in order[:-1]:
+    for tier in order:
         cfg = TIERS[tier]
         if cfg["hidden"] % cfg["heads"] != 0:
             raise RuntimeError(f"{tier}: hidden size must be divisible by attention heads.")
@@ -1647,7 +1615,7 @@ def main():
     parser.add_argument(
         "--all-tiers",
         action="store_true",
-        help="Train SMALL, MEDIUM, BIG, ULTRA, MAX sequentially.",
+        help="Train SMALL 700M, MEDIUM 1.5B, BIG 3B, ULTRA 7B, MAX 10B sequentially.",
     )
 
     parser.add_argument(

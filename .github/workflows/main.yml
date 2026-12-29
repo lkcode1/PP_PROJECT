@@ -54,7 +54,6 @@ jobs:
 
       - name: Download previous PP dataset artifact
         if: ${{ inputs.import_previous_artifact }}
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -63,6 +62,65 @@ jobs:
             --name pp-output \
             --dir imported-data \
             --repo "$GITHUB_REPOSITORY"
+
+      - name: Extract and stage imported dataset
+        if: ${{ inputs.import_previous_artifact }}
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          import shutil
+
+          root = Path("imported-data")
+          extracted = root / "extracted"
+          extracted.mkdir(parents=True, exist_ok=True)
+
+          # Extract outer and nested ZIP files safely.
+          seen = set()
+          while True:
+              archives = [p for p in root.rglob("*.zip") if p not in seen]
+              if not archives:
+                  break
+              for archive in archives:
+                  seen.add(archive)
+                  target = extracted / archive.stem
+                  target.mkdir(parents=True, exist_ok=True)
+                  with ZipFile(archive) as zf:
+                      base = target.resolve()
+                      for info in zf.infolist():
+                          dest = (target / info.filename).resolve()
+                          if dest != base and base not in dest.parents:
+                              raise RuntimeError(f"Unsafe ZIP path: {info.filename}")
+                      zf.extractall(target)
+
+          # Copy supported JSONL files into data/ so pp.py can discover them.
+          data = Path("data") / "imported"
+          data.mkdir(parents=True, exist_ok=True)
+          candidates = []
+          for p in root.rglob("*"):
+              if not p.is_file():
+                  continue
+              name = p.name.lower()
+              if name.endswith((".jsonl", ".ndjson", ".jsonl.gz", ".ndjson.gz")):
+                  if data.resolve() in p.resolve().parents:
+                      continue
+                  candidates.append(p)
+
+          for i, src in enumerate(candidates):
+              dest = data / f"import_{i:05d}_{src.name}"
+              shutil.copy2(src, dest)
+
+          print(f"Imported JSONL files: {len(candidates)}")
+          for p in sorted(data.iterdir()):
+              if p.is_file():
+                  print(f"DATA: {p} ({p.stat().st_size:,} bytes)")
+
+          if not candidates:
+              raise SystemExit(
+                  "No JSONL/NDJSON files found in downloaded pp-output artifact. "
+                  "Check that the selected source run contains the dataset."
+              )
+          PY
 
       - name: Install project dependencies
         run: |

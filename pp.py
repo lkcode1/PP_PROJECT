@@ -47,23 +47,23 @@ VOCAB_SIZE = 259
 TIERS = {
     "SMALL": {
         "target_parameters": 700_000_000,
-        "layers": 16, "hidden": 1792, "heads": 16,
-        "ffn": 8576, "context": 1024,
+        "layers": 21, "hidden": 1664, "heads": 16,
+        "ffn": 6656, "context": 1024,
     },
     "MEDIUM": {
         "target_parameters": 1_500_000_000,
-        "layers": 13, "hidden": 3328, "heads": 16,
-        "ffn": 10624, "context": 1024,
+        "layers": 19, "hidden": 2560, "heads": 16,
+        "ffn": 10240, "context": 1024,
     },
     "BIG": {
         "target_parameters": 3_000_000_000,
-        "layers": 18, "hidden": 4480, "heads": 16,
-        "ffn": 9600, "context": 1024,
+        "layers": 47, "hidden": 2304, "heads": 16,
+        "ffn": 9216, "context": 1024,
     },
     "ULTRA": {
         "target_parameters": 7_000_000_000,
-        "layers": 61, "hidden": 4224, "heads": 16,
-        "ffn": 5120, "context": 1024,
+        "layers": 37, "hidden": 3968, "heads": 16,
+        "ffn": 15872, "context": 1024,
     },
     # MAX is calculated from the detected GPU's memory at runtime.
     "MAX": {

@@ -1607,6 +1607,12 @@ def train(
         f"Training report: {report_path}"
     )
 
+    # Release model/optimizer allocations before the next tier starts.
+    del state, model, optimizer, scaler, batch_iterator
+    import gc
+    gc.collect()
+    torch.cuda.empty_cache()
+
 
 # ============================================================
 # MAIN

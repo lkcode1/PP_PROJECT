@@ -4,16 +4,16 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "audit = 데이터 정제 / train = 선택 모델 / all = 정제 후 SMALL 700M→MEDIUM 1.5B→BIG 3B→ULTRA 7B→MAX 10B"
+        description: "audit = 데이터 정제 / train = 선택 모델 / all = 정제 후 10개 티어 SMALL 700M→...→SUPREME 30B"
         required: true
         type: choice
         options: [audit, train, all]
         default: audit
       tier:
-        description: "학습할 PP 모델 크기 (SMALL 700M / MEDIUM 1.5B / BIG 3B / ULTRA 7B / MAX 10B)"
+        description: "학습할 PP 모델 크기 (SMALL 700M / MEDIUM 1.5B / BIG 3B / ULTRA 7B / MAX 10B / TITAN 15B / APEX 20B / FRONTIER 23B / OMNI 27B / SUPREME 30B)"
         required: true
         type: choice
-        options: [SMALL, MEDIUM, BIG, ULTRA, MAX]
+        options: [SMALL, MEDIUM, BIG, ULTRA, MAX, TITAN, APEX, FRONTIER, OMNI, SUPREME]
         default: SMALL
       steps:
         description: "학습 스텝 수"
@@ -38,7 +38,7 @@ permissions:
 
 jobs:
   pp-pipeline:
-    name: PP ${{ inputs.mode }} - SMALL to MAX
+    name: PP ${{ inputs.mode }} - ten fixed tiers
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -193,11 +193,11 @@ jobs:
           PY
 
       - name: Run data audit
-        if: ${{ inputs.mode == 'audit' || inputs.mode == 'all' }}
+        if: ${{ inputs.mode == 'audit' || inputs.mode == 'train' || inputs.mode == 'all' }}
         run: python -u pp.py --mode audit
 
       - name: Remove imported source files after audit
-        if: ${{ always() && (inputs.mode == 'audit' || inputs.mode == 'all') }}
+        if: ${{ always() && (inputs.mode == 'audit' || inputs.mode == 'train' || inputs.mode == 'all') }}
         run: |
           rm -rf data/imported imported-data
           echo "Imported source archives and raw JSONL files removed; original Release asset is unchanged."

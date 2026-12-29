@@ -20,10 +20,12 @@ import random
 import struct
 import sys
 import time
+import sqlite3
+import re
 from collections import Counter
 from pathlib import Path
 
-VERSION = "PP-TRAIN-2.3"
+VERSION = "PP-TRAIN-2.4"
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -356,70 +358,38 @@ def quality_check(record):
 
 
 # ============================================================
-# MEMORY-BOUNDED DUPLICATE FILTER
+# EXACT DISK-BACKED DUPLICATE FILTER (NO BLOOM FALSE POSITIVES)
 # ============================================================
 
-class BloomFilter:
+class ExactDeduplicator:
+    """SQLite-backed exact SHA-256 deduplication with bounded RAM use."""
 
-    def __init__(
-        self,
-        expected_items,
-        bits_per_item=12,
-    ):
-
-        self.nbits = max(
-            8,
-            expected_items * bits_per_item,
-        )
-
-        self.buffer = bytearray(
-            (self.nbits + 7) // 8
-        )
-
-        self.hash_count = 7
-
-    def positions(self, digest):
-
-        a = int.from_bytes(
-            digest[:8],
-            "big",
-        )
-
-        b = (
-            int.from_bytes(
-                digest[8:16],
-                "big",
-            )
-            | 1
-        )
-
-        for i in range(self.hash_count):
-
-            yield (
-                a + i * b
-            ) % self.nbits
+    def __init__(self, db_path):
+        self.db_path = Path(db_path)
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        self.conn = sqlite3.connect(str(self.db_path))
+        self.conn.execute("PRAGMA journal_mode=OFF")
+        self.conn.execute("PRAGMA synchronous=OFF")
+        self.conn.execute("PRAGMA temp_store=MEMORY")
+        self.conn.execute("PRAGMA cache_size=-65536")
+        self.conn.execute("CREATE TABLE IF NOT EXISTS seen (digest BLOB PRIMARY KEY) WITHOUT ROWID")
+        self.pending = 0
 
     def add_if_new(self, digest):
+        cur = self.conn.execute("INSERT OR IGNORE INTO seen(digest) VALUES (?)", (sqlite3.Binary(digest),))
+        self.pending += 1
+        if self.pending >= 50000:
+            self.conn.commit()
+            self.pending = 0
+        return cur.rowcount == 1
 
-        positions = list(
-            self.positions(digest)
-        )
-
-        exists = all(
-            self.buffer[position >> 3]
-            & (1 << (position & 7))
-            for position in positions
-        )
-
-        if not exists:
-
-            for position in positions:
-
-                self.buffer[position >> 3] |= (
-                    1 << (position & 7)
-                )
-
-        return not exists
+    def close(self):
+        self.conn.commit()
+        self.conn.close()
+        try:
+            self.db_path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 # ============================================================
@@ -444,9 +414,7 @@ def audit_and_clean():
 
     log(f"Input records: {total:,}")
 
-    bloom = BloomFilter(
-        max(total, 1)
-    )
+    dedup = ExactDeduplicator(OUT_DIR / "dedup_exact.sqlite3")
 
     counts = Counter()
     categories = Counter()
@@ -528,12 +496,8 @@ def audit_and_clean():
                         )
                     )
 
-                    if not bloom.add_if_new(digest):
-
-                        counts[
-                            "duplicate_or_bloom_match"
-                        ] += 1
-
+                    if not dedup.add_if_new(digest):
+                        counts["exact_duplicate"] += 1
                         continue
 
                     split_value = (

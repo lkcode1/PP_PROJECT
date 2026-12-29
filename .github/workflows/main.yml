@@ -49,7 +49,6 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
-          cache: pip
 
       - name: Download PP dataset from GitHub Release
         if: ${{ inputs.import_previous_artifact }}
@@ -72,74 +71,96 @@ jobs:
         run: |
           echo "67581d8dba8a9b3b7d717ab34a6f5377699e11acd823051d30aff1fc7b7de56c  imported-data/pp-output.zip" | sha256sum --check -
 
-      - name: Extract and stage imported dataset
+      - name: Extract only training data without duplicate copies
         if: ${{ inputs.import_previous_artifact }}
+        env:
+          PYTHONUNBUFFERED: "1"
         run: |
+          set -euo pipefail
+          echo "Disk before extraction:"
+          df -h .
           python - <<'PY'
           from pathlib import Path
-          from zipfile import ZipFile
+          from zipfile import ZipFile, BadZipFile
           import shutil
+          import os
 
           root = Path("imported-data")
-          extracted = root / "extracted"
-          extracted.mkdir(parents=True, exist_ok=True)
-
-          # Extract outer and nested ZIP files safely.
-          seen = set()
-          while True:
-              archives = [p for p in root.rglob("*.zip") if p not in seen]
-              if not archives:
-                  break
-              for archive in archives:
-                  seen.add(archive)
-                  target = extracted / archive.stem
-                  target.mkdir(parents=True, exist_ok=True)
-                  with ZipFile(archive) as zf:
-                      base = target.resolve()
-                      for info in zf.infolist():
-                          dest = (target / info.filename).resolve()
-                          if dest != base and base not in dest.parents:
-                              raise RuntimeError(f"Unsafe ZIP path: {info.filename}")
-                      zf.extractall(target)
-
-          # Copy supported JSONL files into data/ so pp.py can discover them.
-          data = Path("data") / "imported"
+          outer = root / "pp-output.zip"
+          data = Path("data/imported")
+          scratch = root / "_nested_archives"
           data.mkdir(parents=True, exist_ok=True)
-          candidates = []
-          for p in root.rglob("*"):
-              if not p.is_file():
+          scratch.mkdir(parents=True, exist_ok=True)
+
+          allowed = (".jsonl", ".ndjson", ".jsonl.gz", ".ndjson.gz")
+          queue = [outer]
+          archive_number = 0
+          file_number = 0
+          total_bytes = 0
+
+          def copy_member(zf, info, destination):
+              global total_bytes
+              with zf.open(info, "r") as src, destination.open("wb") as dst:
+                  shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)
+              total_bytes += destination.stat().st_size
+
+          while queue:
+              archive = queue.pop(0)
+              if not archive.is_file():
                   continue
-              name = p.name.lower()
-              if name.endswith((".jsonl", ".ndjson", ".jsonl.gz", ".ndjson.gz")):
-                  if data.resolve() in p.resolve().parents:
-                      continue
-                  candidates.append(p)
+              archive_number += 1
+              print(f"[{archive_number}] Reading archive: {archive.name}", flush=True)
+              try:
+                  with ZipFile(archive) as zf:
+                      for info in zf.infolist():
+                          if info.is_dir():
+                              continue
+                          name = Path(info.filename).name
+                          lower = name.lower()
+                          if lower.endswith(".zip"):
+                              nested = scratch / f"nested_{archive_number:05d}_{len(queue):05d}_{name}"
+                              nested.parent.mkdir(parents=True, exist_ok=True)
+                              copy_member(zf, info, nested)
+                              queue.append(nested)
+                          elif lower.endswith(allowed):
+                              file_number += 1
+                              destination = data / f"{file_number:06d}_{name}"
+                              copy_member(zf, info, destination)
+                              print(f"  DATA {destination.name}: {destination.stat().st_size:,} bytes", flush=True)
+                          # Ignore all unrelated files: do not expand them onto disk.
+              except BadZipFile as exc:
+                  raise RuntimeError(f"Invalid ZIP archive: {archive}") from exc
+              finally:
+                  # The source is recoverable from the GitHub Release; free its space
+                  # as soon as its contents have been streamed to their destinations.
+                  if archive.exists():
+                      archive.unlink()
 
-          for i, src in enumerate(candidates):
-              dest = data / f"import_{i:05d}_{src.name}"
-              shutil.copy2(src, dest)
+              free = shutil.disk_usage(".").free
+              print(f"Disk free after archive: {free / (1024**3):.2f} GiB", flush=True)
+              if free < 1024**3:
+                  raise RuntimeError("Less than 1 GiB disk space remains during extraction; stopping safely.")
 
-          print(f"Imported JSONL files: {len(candidates)}")
-          for p in sorted(data.iterdir()):
-              if p.is_file():
-                  print(f"DATA: {p} ({p.stat().st_size:,} bytes)")
-
-          if not candidates:
-              raise SystemExit(
-                  "No JSONL/NDJSON files found in the downloaded GitHub Release ZIP."
-              )
+          shutil.rmtree(scratch, ignore_errors=True)
+          print(f"Archives processed: {archive_number}")
+          print(f"JSONL/NDJSON files staged: {file_number}")
+          print(f"Staged bytes: {total_bytes:,}")
+          if file_number == 0:
+              raise SystemExit("No JSONL/NDJSON files found in the Release ZIP.")
           PY
+          echo "Disk after extraction:"
+          df -h .
 
       - name: Install project dependencies
         run: |
-          python -m pip install --upgrade pip
-          python -m pip install -r requirements.txt
+          PIP_NO_CACHE_DIR=1 python -m pip install --upgrade pip
+          PIP_NO_CACHE_DIR=1 python -m pip install -r requirements.txt
 
       - name: Install PyTorch and detect CUDA
         if: ${{ inputs.mode != 'audit' }}
         id: accelerator
         run: |
-          python -m pip install torch
+          PIP_NO_CACHE_DIR=1 python -m pip install torch
           python - <<'PY'
           import torch
           print("PyTorch:", torch.__version__)
@@ -153,6 +174,14 @@ jobs:
       - name: Run data audit
         if: ${{ inputs.mode == 'audit' || inputs.mode == 'all' }}
         run: python -u pp.py --mode audit
+
+      - name: Remove imported source files after audit
+        if: ${{ always() && (inputs.mode == 'audit' || inputs.mode == 'all') }}
+        run: |
+          rm -rf data/imported imported-data
+          echo "Imported source archives and raw JSONL files removed; original Release asset is unchanged."
+          echo "Disk after cleanup:"
+          df -h .
 
       - name: Run model training (CUDA only)
         if: ${{ (inputs.mode == 'train' || inputs.mode == 'all') && steps.accelerator.outputs.cuda == 'true' }}

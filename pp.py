@@ -216,8 +216,6 @@ def normalize_category(value, prompt):
     known = {"math", "programming", "operating_systems", "networking",
              "reasoning", "science", "writing", "conversation",
              "planning", "cybersecurity"}
-    if raw in known:
-        return raw
     text = str(prompt).lower()
     rules = [
         ("programming", r"\b(python|javascript|java|rust|kotlin|function|class|debug|code|algorithm|api|compiler|sql)\b"),
@@ -233,7 +231,7 @@ def normalize_category(value, prompt):
     for name, pattern in rules:
         if re.search(pattern, text):
             return name
-    return "general"
+    return raw if raw in known else "general"
 
 
 def extract_pair(obj):
@@ -611,11 +609,15 @@ def audit_and_clean():
         if categories.get(name, 0) < domain_minimum
     }
     domains_meeting_threshold = sum(1 for value in categories.values() if value >= domain_minimum)
+    sampled_answer_records = sum(answer_fingerprints.values())
+    repeated_answer_records = sum(max(0, value - 1) for value in answer_fingerprints.values())
+    repeated_answer_ratio = repeated_answer_records / sampled_answer_records if sampled_answer_records else 1.0
     quality_gate = {
         "passed": (
             category_total >= 1000
             and domains_meeting_threshold >= 6
             and largest_category_share <= 0.70
+            and repeated_answer_ratio <= 0.10
         ),
         "minimum_total_records": 1000,
         "minimum_records_per_domain": domain_minimum,
@@ -623,6 +625,10 @@ def audit_and_clean():
         "maximum_single_domain_share": 0.70,
         "largest_category_share": round(largest_category_share, 6),
         "domains_meeting_threshold": domains_meeting_threshold,
+        "sampled_answer_records": sampled_answer_records,
+        "repeated_answer_records_in_sample": repeated_answer_records,
+        "repeated_answer_ratio_in_sample": round(repeated_answer_ratio, 6),
+        "maximum_repeated_answer_ratio": 0.10,
         "small_or_missing_domains": small_domains,
         "scope": "Structural distribution gate only; it does not prove factual correctness."
     }

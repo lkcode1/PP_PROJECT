@@ -24,18 +24,17 @@ on:
         required: true
         default: "1"
       import_previous_artifact:
-        description: "기존 pp-output 데이터 가져오기"
+        description: "Release의 기존 pp-output 데이터 가져오기"
         required: true
         type: boolean
         default: true
-      source_run_id:
-        description: "기존 데이터가 생성된 GitHub Actions Run ID"
+      release_tag:
+        description: "데이터가 업로드된 GitHub Release 태그"
         required: true
-        default: "52235394181"
+        default: "1.0-output"
 
 permissions:
   contents: read
-  actions: read
 
 jobs:
   pp-pipeline:
@@ -52,16 +51,26 @@ jobs:
           python-version: "3.11"
           cache: pip
 
-      - name: Download previous PP dataset artifact
+      - name: Download PP dataset from GitHub Release
         if: ${{ inputs.import_previous_artifact }}
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           mkdir -p imported-data
-          gh run download "${{ inputs.source_run_id }}" \
-            --name pp-output \
+          gh release download "$RELEASE_TAG" \
+            --pattern "pp-output.zip" \
             --dir imported-data \
             --repo "$GITHUB_REPOSITORY"
+
+          test -s imported-data/pp-output.zip
+          echo "Downloaded release dataset:"
+          ls -lh imported-data/pp-output.zip
+
+      - name: Verify dataset archive integrity
+        if: ${{ inputs.import_previous_artifact }}
+        run: |
+          echo "67581d8dba8a9b3b7d717ab34a6f5377699e11acd823051d30aff1fc7b7de56c  imported-data/pp-output.zip" | sha256sum --check -
 
       - name: Extract and stage imported dataset
         if: ${{ inputs.import_previous_artifact }}
@@ -117,8 +126,7 @@ jobs:
 
           if not candidates:
               raise SystemExit(
-                  "No JSONL/NDJSON files found in downloaded pp-output artifact. "
-                  "Check that the selected source run contains the dataset."
+                  "No JSONL/NDJSON files found in the downloaded GitHub Release ZIP."
               )
           PY
 
@@ -139,7 +147,7 @@ jobs:
           if torch.cuda.is_available():
               print("GPU:", torch.cuda.get_device_name(0))
           with open("$GITHUB_OUTPUT", "a") as f:
-              f.write("cuda=" + ("true" if torch.cuda.is_available() else "false") + "\n")
+              f.write("cuda=" + ("true" if torch.cuda.is_available() else "false") + "\\n")
           PY
 
       - name: Run data audit

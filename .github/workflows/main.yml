@@ -54,6 +54,7 @@ jobs:
       - name: Compile and verify PP tier parameter targets
         run: |
           python -m py_compile pp.py
+          python -m unittest -v test_pp_data_quality.py
           python - <<'PY'
           import pp
           results = pp.validate_tier_configs()

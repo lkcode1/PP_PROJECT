@@ -1,4 +1,3 @@
-
 name: PP Data Audit and Native Training
 
 on:
@@ -8,40 +7,27 @@ on:
         description: "audit = 데이터 정제 / train = 모델 학습 / all = 정제 후 학습"
         required: true
         type: choice
-        options:
-          - audit
-          - train
-          - all
+        options: [audit, train, all]
         default: audit
-
       tier:
         description: "학습할 PP 모델 크기"
         required: true
         type: choice
-        options:
-          - SMALL
-          - MEDIUM
-          - BIG
-          - MAX
-          - ULTRA
+        options: [SMALL, MEDIUM, BIG, MAX, ULTRA]
         default: SMALL
-
       steps:
         description: "학습 스텝 수"
         required: true
         default: "1000"
-
       batch_size:
         description: "배치 크기"
         required: true
         default: "1"
-
       import_previous_artifact:
         description: "기존 pp-output 데이터 가져오기"
         required: true
         type: boolean
         default: true
-
       source_run_id:
         description: "기존 데이터가 생성된 GitHub Actions Run ID"
         required: true
@@ -54,12 +40,8 @@ permissions:
 jobs:
   pp-pipeline:
     name: PP ${{ inputs.mode }} - ${{ inputs.tier }}
-
-    # audit는 GitHub 기본 러너, train/all은 GPU 자체 호스팅 러너
     runs-on: ubuntu-latest
-
     timeout-minutes: 360
-
     steps:
       - name: Checkout PP project
         uses: actions/checkout@v4
@@ -82,38 +64,56 @@ jobs:
             --dir imported-data \
             --repo "$GITHUB_REPOSITORY"
 
-      - name: Install audit dependencies
+      - name: Install project dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install safetensors
+          python -m pip install -r requirements.txt
 
-      - name: Install PyTorch for GPU training
+      - name: Install PyTorch and detect CUDA
         if: ${{ inputs.mode != 'audit' }}
+        id: accelerator
         run: |
-          python -m pip install torch safetensors
-          python -c "import torch; print('PyTorch:', torch.__version__); print('CUDA:', torch.cuda.is_available())"
-          nvidia-smi
+          python -m pip install torch
+          python - <<'PY'
+          import torch
+          print("PyTorch:", torch.__version__)
+          print("CUDA available:", torch.cuda.is_available())
+          if torch.cuda.is_available():
+              print("GPU:", torch.cuda.get_device_name(0))
+          with open("$GITHUB_OUTPUT", "a") as f:
+              f.write("cuda=" + ("true" if torch.cuda.is_available() else "false") + "\n")
+          PY
 
-      - name: Run PP pipeline
+      - name: Run data audit
+        if: ${{ inputs.mode == 'audit' || inputs.mode == 'all' }}
+        run: python -u pp.py --mode audit
+
+      - name: Run model training (CUDA only)
+        if: ${{ (inputs.mode == 'train' || inputs.mode == 'all') && steps.accelerator.outputs.cuda == 'true' }}
         env:
-          PP_MODE: ${{ inputs.mode }}
           PP_TIER: ${{ inputs.tier }}
           PP_STEPS: ${{ inputs.steps }}
           PP_BATCH_SIZE: ${{ inputs.batch_size }}
         run: |
           python -u pp.py \
-            --mode "$PP_MODE" \
+            --mode train \
             --tier "$PP_TIER" \
             --steps "$PP_STEPS" \
             --batch-size "$PP_BATCH_SIZE"
+
+      - name: Explain training was skipped
+        if: ${{ (inputs.mode == 'train' || inputs.mode == 'all') && steps.accelerator.outputs.cuda != 'true' }}
+        run: |
+          echo "::warning::No CUDA GPU is available on this GitHub-hosted runner."
+          echo "Data audit can complete, but PP model training was not performed."
+          echo "Use a GPU-enabled cloud runtime for model training."
 
       - name: Upload PP results and reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: PP-${{ inputs.mode }}-${{ inputs.tier }}-${{ github.run_number }}
-          path: |
-            artifacts/
+          path: artifacts/
           if-no-files-found: warn
           compression-level: 1
           retention-days: 30

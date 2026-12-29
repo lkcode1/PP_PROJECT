@@ -172,9 +172,12 @@ def discover_datasets():
         if any(part in ignored_dirs for part in path.parts):
             continue
 
-        if path.suffix.lower() in (
-            ".jsonl",
-            ".ndjson",
+        name = path.name.lower()
+        if (
+            name.endswith(".jsonl")
+            or name.endswith(".ndjson")
+            or name.endswith(".jsonl.gz")
+            or name.endswith(".ndjson.gz")
         ):
             found.append(path)
 

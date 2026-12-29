@@ -1,6 +1,14 @@
 name: PP Data Audit and Native Training
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - "pp.py"
+      - "pp_synthetic.py"
+      - "test_pp_data_quality.py"
+      - "requirements.txt"
+      - ".github/workflows/main.yml"
   workflow_dispatch:
     inputs:
       mode:
@@ -38,9 +46,9 @@ permissions:
 
 jobs:
   pp-pipeline:
-    name: PP ${{ inputs.mode }} - ten fixed tiers
+    name: PP ${{ github.event_name == 'push' && 'audit' || inputs.mode || 'audit' }} - ten fixed tiers
     # Audit uses hosted Linux; training requires a self-hosted CUDA runner labeled gpu.
-    runs-on: ${{ inputs.mode == 'audit' && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "x64", "gpu"]') }}
+    runs-on: ${{ (github.event_name == 'push' || inputs.mode == 'audit' || !inputs.mode) && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "x64", "gpu"]') }}
     timeout-minutes: 360
     steps:
       - name: Checkout PP project
@@ -64,7 +72,7 @@ jobs:
           PY
 
       - name: GPU preflight for training modes
-        if: ${{ inputs.mode == 'train' || inputs.mode == 'all' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'train' || inputs.mode == 'all') }}
         run: |
           PIP_NO_CACHE_DIR=1 python -m pip install torch
           python - <<'PY'
@@ -81,10 +89,10 @@ jobs:
           PY
 
       - name: Download PP dataset from GitHub Release
-        if: ${{ inputs.import_previous_artifact }}
+        if: ${{ github.event_name == 'push' || inputs.import_previous_artifact }}
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ inputs.release_tag }}
+          RELEASE_TAG: ${{ inputs.release_tag || '1.0-output' }}
         run: |
           mkdir -p imported-data
           gh release download "$RELEASE_TAG" \
@@ -97,12 +105,12 @@ jobs:
           ls -lh imported-data/pp-output.zip
 
       - name: Verify dataset archive integrity
-        if: ${{ inputs.import_previous_artifact }}
+        if: ${{ github.event_name == 'push' || inputs.import_previous_artifact }}
         run: |
           echo "67581d8dba8a9b3b7d717ab34a6f5377699e11acd823051d30aff1fc7b7de56c  imported-data/pp-output.zip" | sha256sum --check -
 
       - name: Stream and compress training data during extraction
-        if: ${{ inputs.import_previous_artifact }}
+        if: ${{ github.event_name == 'push' || inputs.import_previous_artifact }}
         env:
           PYTHONUNBUFFERED: "1"
         run: |
@@ -210,11 +218,11 @@ jobs:
           PIP_NO_CACHE_DIR=1 python -m pip install -r requirements.txt
 
       - name: Run data audit
-        if: ${{ inputs.mode == 'audit' || inputs.mode == 'train' || inputs.mode == 'all' }}
+        if: ${{ github.event_name == 'push' || inputs.mode == 'audit' || inputs.mode == 'train' || inputs.mode == 'all' }}
         run: python -u pp.py --mode audit
 
       - name: Remove imported source files after audit
-        if: ${{ always() && (inputs.mode == 'audit' || inputs.mode == 'train' || inputs.mode == 'all') }}
+        if: ${{ always() && (github.event_name == 'push' || inputs.mode == 'audit' || inputs.mode == 'train' || inputs.mode == 'all') }}
         run: |
           rm -rf data/imported imported-data
           echo "Imported source archives and raw JSONL files removed; original Release asset is unchanged."
@@ -222,7 +230,7 @@ jobs:
           df -h .
 
       - name: Run model training (requires a real CUDA GPU)
-        if: ${{ inputs.mode == 'train' || inputs.mode == 'all' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && (inputs.mode == 'train' || inputs.mode == 'all') }}
         env:
           PP_TIER: ${{ inputs.tier }}
           PP_STEPS: ${{ inputs.steps }}
@@ -247,7 +255,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: PP-${{ inputs.mode }}-${{ inputs.tier }}-${{ github.run_number }}
+          name: PP-${{ github.event_name == 'push' && 'audit' || inputs.mode || 'audit' }}-${{ inputs.tier || 'SMALL' }}-${{ github.run_number }}
           path: artifacts/
           if-no-files-found: warn
           compression-level: 1

@@ -26,7 +26,6 @@ from collections import Counter
 from pathlib import Path
 
 VERSION = "PP-TRAIN-2.5"
-MAX_RECORDS_PER_CATEGORY = 1000
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -605,7 +604,7 @@ def audit_and_clean():
         for name in sorted(required_domains)
         if categories.get(name, 0) < domain_minimum
     }
-    domains_meeting_threshold = sum(1 for value in categories.values() if value >= domain_minimum)
+    domains_meeting_threshold = sum(1 for name in required_domains if categories.get(name, 0) >= domain_minimum)
     sampled_answer_records = sum(answer_fingerprints.values())
     repeated_answer_records = sum(max(0, value - 1) for value in answer_fingerprints.values())
     repeated_answer_ratio = repeated_answer_records / sampled_answer_records if sampled_answer_records else 1.0
@@ -658,7 +657,7 @@ def audit_and_clean():
             ),
         },
         "category_balancing": {
-            "algorithm": "deterministic first-valid-record cap per normalized category",
+            "algorithm": "preserve all accepted unique records; create separate first-valid-record balanced subset",
             "maximum_records_per_category": None,
             "note": "All accepted unique records are retained in the complete train/validation outputs. A separate balanced subset is created for training; no source records are discarded."
         },

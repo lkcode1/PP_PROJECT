@@ -39,7 +39,8 @@ permissions:
 jobs:
   pp-pipeline:
     name: PP ${{ inputs.mode }} - ten fixed tiers
-    runs-on: ubuntu-latest
+    # Audit uses hosted Linux; training requires a self-hosted CUDA runner labeled gpu.
+    runs-on: ${{ inputs.mode == 'audit' && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "x64", "gpu"]') }}
     timeout-minutes: 360
     steps:
       - name: Checkout PP project

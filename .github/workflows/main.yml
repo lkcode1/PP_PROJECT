@@ -197,9 +197,9 @@ jobs:
           echo "Disk after extraction:"
           df -h .
 
-      - name: Generate deterministic multi-domain synthetic coverage
+      - name: Generate 50,000 deterministic multi-domain coverage records
         run: |
-          python -u pp_synthetic.py --output data/synthetic/pp_synthetic.jsonl.gz --per-domain 1000
+          python -u pp_synthetic.py --output data/synthetic/pp_synthetic.jsonl.gz --per-domain 5000
           python - <<'PY'
           import gzip, json
           from collections import Counter
@@ -208,7 +208,7 @@ jobs:
               for line in f:
                   counts[json.loads(line)["category"]] += 1
           print("Synthetic domain counts:", dict(counts))
-          if len(counts) != 10 or min(counts.values()) != 1000 or max(counts.values()) != 1000:
+          if len(counts) != 10 or min(counts.values()) != 5000 or max(counts.values()) != 5000:
               raise SystemExit("Synthetic domain coverage check failed.")
           PY
 

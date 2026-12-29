@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import gzip
 import hashlib
+import math
 import json
 import os
 import random
@@ -22,7 +23,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-VERSION = "PP-TRAIN-2.1"
+VERSION = "PP-TRAIN-2.2"
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"

@@ -53,7 +53,7 @@ TIERS = {
     "MEDIUM": {
         "target_parameters": 1_500_000_000,
         "layers": 19, "hidden": 2560, "heads": 16,
-        "ffn": 10240, "context": 1024,
+        "ffn": 10259, "context": 1024,
     },
     "BIG": {
         "target_parameters": 3_000_000_000,

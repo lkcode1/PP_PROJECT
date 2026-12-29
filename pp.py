@@ -23,7 +23,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
-VERSION = "PP-TRAIN-2.2"
+VERSION = "PP-TRAIN-2.3"
 
 ROOT = Path(__file__).resolve().parent
 DATA_DIR = ROOT / "data"
@@ -41,36 +41,20 @@ SPECIAL = {
 
 VOCAB_SIZE = 259
 
-# Target sizes are nominal parameter counts. The architecture is checked
-# against the actual instantiated parameter count before training/export.
-# Order: SMALL -> MEDIUM -> BIG -> ULTRA -> MAX.
+# Fixed PP tiers. Every target is checked against the exact model parameter
+# formula and the instantiated PyTorch parameter count before training/export.
+# Never shrink a tier to fit available hardware.
 TIERS = {
-    "SMALL": {
-        "target_parameters": 700_000_000,
-        "layers": 21, "hidden": 1664, "heads": 16,
-        "ffn": 6656, "context": 1024,
-    },
-    "MEDIUM": {
-        "target_parameters": 1_500_000_000,
-        "layers": 19, "hidden": 2560, "heads": 16,
-        "ffn": 10259, "context": 1024,
-    },
-    "BIG": {
-        "target_parameters": 3_000_000_000,
-        "layers": 47, "hidden": 2304, "heads": 16,
-        "ffn": 9216, "context": 1024,
-    },
-    "ULTRA": {
-        "target_parameters": 7_000_000_000,
-        "layers": 37, "hidden": 3968, "heads": 16,
-        "ffn": 15872, "context": 1024,
-    },
-    # Fixed 10B target. Architecture count is verified before training.
-    "MAX": {
-        "target_parameters": 10_000_000_000,
-        "layers": 64, "hidden": 4096, "heads": 32,
-        "ffn": 10866, "context": 1024,
-    },
+    "SMALL": {"target_parameters": 700_000_000, "layers": 21, "hidden": 1664, "heads": 16, "ffn": 6656, "context": 1024},
+    "MEDIUM": {"target_parameters": 1_500_000_000, "layers": 19, "hidden": 2560, "heads": 16, "ffn": 10259, "context": 1024},
+    "BIG": {"target_parameters": 3_000_000_000, "layers": 47, "hidden": 2304, "heads": 16, "ffn": 9216, "context": 1024},
+    "ULTRA": {"target_parameters": 7_000_000_000, "layers": 37, "hidden": 3968, "heads": 16, "ffn": 15872, "context": 1024},
+    "MAX": {"target_parameters": 10_000_000_000, "layers": 64, "hidden": 4096, "heads": 32, "ffn": 10866, "context": 1024},
+    "TITAN": {"target_parameters": 15_000_000_000, "layers": 41, "hidden": 5248, "heads": 16, "ffn": 24338, "context": 1024},
+    "APEX": {"target_parameters": 20_000_000_000, "layers": 52, "hidden": 5760, "heads": 16, "ffn": 21848, "context": 1024},
+    "FRONTIER": {"target_parameters": 23_000_000_000, "layers": 67, "hidden": 5504, "heads": 16, "ffn": 20161, "context": 1024},
+    "OMNI": {"target_parameters": 27_000_000_000, "layers": 54, "hidden": 6016, "heads": 16, "ffn": 29505, "context": 1024},
+    "SUPREME": {"target_parameters": 30_000_000_000, "layers": 64, "hidden": 7040, "heads": 16, "ffn": 19196, "context": 1024},
 }
 
 GENERIC_MARKERS = (
@@ -1037,7 +1021,7 @@ def count_expected_parameters(cfg):
 
 
 def validate_tier_configs():
-    order = ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX"]
+    order = ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX", "TITAN", "APEX", "FRONTIER", "OMNI", "SUPREME"]
     results = {}
     for tier in order:
         cfg = TIERS[tier]
@@ -1273,14 +1257,13 @@ def train(
         )
 
     target_params = int(cfg.get("target_parameters", expected_params))
-    if tier != "MAX":
-        relative_error = abs(params - target_params) / target_params
-        if relative_error > 0.001:
-            raise RuntimeError(
-                f"{tier} parameter target mismatch: actual={params:,}, "
-                f"target={target_params:,}, error={relative_error:.4%}. "
-                "Training stopped; model size was not silently changed."
-            )
+    relative_error = abs(params - target_params) / target_params
+    if relative_error > 0.001:
+        raise RuntimeError(
+            f"{tier} parameter target mismatch: actual={params:,}, "
+            f"target={target_params:,}, error={relative_error:.4%}. "
+            "Training stopped; model size was not silently changed."
+        )
     log(f"Target parameter count: {target_params:,}")
 
     optimizer = torch.optim.AdamW(
@@ -1615,7 +1598,7 @@ def main():
     parser.add_argument(
         "--all-tiers",
         action="store_true",
-        help="Train SMALL 700M, MEDIUM 1.5B, BIG 3B, ULTRA 7B, MAX 10B sequentially.",
+        help="Train all ten fixed PP tiers sequentially from SMALL 700M through SUPREME 30B.",
     )
 
     parser.add_argument(
@@ -1681,7 +1664,7 @@ def main():
     ):
 
         selected_tiers = (
-            ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX"]
+            ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX", "TITAN", "APEX", "FRONTIER", "OMNI", "SUPREME"]
             if args.all_tiers else [args.tier]
         )
         for selected_tier in selected_tiers:

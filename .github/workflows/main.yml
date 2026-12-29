@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "audit = 데이터 정제 / train = 모델 학습 / all = 정제 후 학습"
+        description: "audit = 데이터 정제 / train = 선택 모델 / all = 정제 후 SMALL→MEDIUM→BIG→ULTRA→MAX"
         required: true
         type: choice
         options: [audit, train, all]
@@ -13,7 +13,7 @@ on:
         description: "학습할 PP 모델 크기"
         required: true
         type: choice
-        options: [SMALL, MEDIUM, BIG, MAX, ULTRA]
+        options: [SMALL, MEDIUM, BIG, ULTRA, MAX]
         default: SMALL
       steps:
         description: "학습 스텝 수"
@@ -38,7 +38,7 @@ permissions:
 
 jobs:
   pp-pipeline:
-    name: PP ${{ inputs.mode }} - ${{ inputs.tier }}
+    name: PP ${{ inputs.mode }} - SMALL to MAX
     runs-on: ubuntu-latest
     timeout-minutes: 360
     steps:
@@ -191,25 +191,27 @@ jobs:
           echo "Disk after cleanup:"
           df -h .
 
-      - name: Run model training (CUDA only)
-        if: ${{ (inputs.mode == 'train' || inputs.mode == 'all') && steps.accelerator.outputs.cuda == 'true' }}
+      - name: Run model training (requires a real CUDA GPU)
+        if: ${{ inputs.mode == 'train' || inputs.mode == 'all' }}
         env:
           PP_TIER: ${{ inputs.tier }}
           PP_STEPS: ${{ inputs.steps }}
           PP_BATCH_SIZE: ${{ inputs.batch_size }}
+          PP_ALL_TIERS: ${{ inputs.mode == 'all' }}
         run: |
-          python -u pp.py \
-            --mode train \
-            --tier "$PP_TIER" \
-            --steps "$PP_STEPS" \
-            --batch-size "$PP_BATCH_SIZE"
-
-      - name: Explain training was skipped
-        if: ${{ (inputs.mode == 'train' || inputs.mode == 'all') && steps.accelerator.outputs.cuda != 'true' }}
-        run: |
-          echo "::warning::No CUDA GPU is available on this GitHub-hosted runner."
-          echo "Data audit can complete, but PP model training was not performed."
-          echo "Use a GPU-enabled cloud runtime for model training."
+          if [ "$PP_ALL_TIERS" = "true" ]; then
+            python -u pp.py \
+              --mode train \
+              --all-tiers \
+              --steps "$PP_STEPS" \
+              --batch-size "$PP_BATCH_SIZE"
+          else
+            python -u pp.py \
+              --mode train \
+              --tier "$PP_TIER" \
+              --steps "$PP_STEPS" \
+              --batch-size "$PP_BATCH_SIZE"
+          fi
 
       - name: Upload PP results and reports
         if: always()

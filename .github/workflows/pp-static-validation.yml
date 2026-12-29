@@ -33,7 +33,7 @@ jobs:
           python - <<'PY'
           import pp
           results = pp.validate_tier_configs()
-          expected = ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX"]
+          expected = ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX", "TITAN", "APEX", "FRONTIER", "OMNI", "SUPREME"]
           assert list(results) == expected, (list(results), expected)
           for tier, (actual, target, error) in results.items():
               print(f"{tier}: actual={actual:,}; target={target:,}; error={error:.4%}")

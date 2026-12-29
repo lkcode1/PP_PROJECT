@@ -29,7 +29,7 @@ Open **Actions → PP Data Audit and Native Training → Run workflow**.
 - `train`: performs the same data audit, then trains the selected tier.
 - `all`: audits the data and trains all ten tiers sequentially.
 
-For `train` and `all`, the runner must have a working NVIDIA CUDA GPU. Standard GitHub-hosted `ubuntu-latest` runners do not provide a CUDA GPU; the workflow now checks this before downloading the large dataset and stops clearly. A CUDA-capable self-hosted runner is required for actual training.
+For `train` and `all`, the runner must have a working NVIDIA CUDA GPU. Standard GitHub-hosted `ubuntu-latest` runners do not provide a CUDA GPU; the workflow now checks this before downloading the large dataset and stops clearly. Actual training is routed to a self-hosted runner carrying all labels `self-hosted`, `linux`, `x64`, and `gpu`; it must have a working NVIDIA CUDA driver. Without such a runner, the job remains queued. The preflight then verifies CUDA before downloading the dataset.
 
 The default data source is the `pp-output.zip` asset in Release tag `1.0-output`. The workflow verifies its SHA-256 before extraction. The original Release asset is not modified.
 

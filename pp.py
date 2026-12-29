@@ -1014,13 +1014,12 @@ def stream_batches(
 # ============================================================
 
 def estimate_min_vram_gb(tier, config=None):
-    # Full FP32 parameters + gradients + Adam moments are approximately
-    # 16 bytes/parameter before activations/workspaces. Reserve half of VRAM
-    # for that lower-bound state and half for runtime overhead.
+    # Full FP32 parameters + gradients + Adam moments use about 16 bytes/parameter.
+    # Add a 25% planning margin for activations, CUDA workspaces and fragmentation.
     if tier == "MAX":
         return 1
     target = int(TIERS[tier]["target_parameters"])
-    return math.ceil((target * 16 * 2) / (1024 ** 3))
+    return math.ceil((target * 20) / (1024 ** 3))
 
 
 def resolve_tier_config(tier, vram_bytes=None):
@@ -1037,9 +1036,9 @@ def resolve_tier_config(tier, vram_bytes=None):
     # two LayerNorms, and the two-layer GELU feed-forward network.
     block_params = 4 * hidden * hidden + 2 * hidden * ffn + ffn + 9 * hidden
     fixed_params = (VOCAB_SIZE + context + 2) * hidden
-    # 50% of total VRAM is budgeted for FP32 weights/gradients/Adam state.
-    # This is conservative and leaves the other half for activations and CUDA.
-    parameter_budget = int((vram_bytes * 0.50) // 16)
+    # Budget 80% of currently free VRAM for FP32 model/gradient/Adam state.
+    # The remaining 20% is reserved for activations, CUDA workspaces and fragmentation.
+    parameter_budget = int((vram_bytes * 0.80) // 16)
     if parameter_budget < 7_000_000_000:
         raise RuntimeError(
             "MAX requires enough memory for at least the 7B ULTRA tier. "
@@ -1056,7 +1055,7 @@ def resolve_tier_config(tier, vram_bytes=None):
     cfg.update({
         "layers": int(layers),
         "target_parameters": actual_max_params,
-        "max_memory_budget_bytes": int(vram_bytes * 0.50),
+        "max_memory_budget_bytes": int(vram_bytes * 0.80),
     })
     return cfg
 

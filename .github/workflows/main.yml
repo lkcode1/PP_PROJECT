@@ -4,13 +4,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "audit = 데이터 정제 / train = 선택 모델 / all = 정제 후 SMALL→MEDIUM→BIG→ULTRA→MAX"
+        description: "audit = 데이터 정제 / train = 선택 모델 / all = 정제 후 SMALL 700M→MEDIUM 1.5B→BIG 3B→ULTRA 7B→MAX 10B"
         required: true
         type: choice
         options: [audit, train, all]
         default: audit
       tier:
-        description: "학습할 PP 모델 크기"
+        description: "학습할 PP 모델 크기 (SMALL 700M / MEDIUM 1.5B / BIG 3B / ULTRA 7B / MAX 10B)"
         required: true
         type: choice
         options: [SMALL, MEDIUM, BIG, ULTRA, MAX]

@@ -1,718 +1,661 @@
 
 #!/usr/bin/env python3
-# -*- coding: utf-8 -*-
+# PP - independent from-scratch training pipeline
+# No Qwen, Llama, llama.cpp, GGUF, or external pretrained weights.
 
-"""
-PP FINAL PROJECT BUILDER
-Version: 1.0
+from __future__ import annotations
 
-1. Generate synthetic dataset until 1.5GB free space remains.
-2. Create SMALL / MEDIUM / BIG / MAX / ULTRA PPMD configs.
-3. Configure PP-native model training from scratch.
-4. Configure adaptive hardware and memory management.
-
-No Qwen, Llama, llama.cpp, GGUF or external model weights.
-"""
-
-import os
-import sys
-import json
-import time
-import random
-import shutil
-import hashlib
 import argparse
-import platform
-import subprocess
-
+import gzip
+import hashlib
+import json
+import math
+import os
+import random
+import struct
+import sys
+import time
+from collections import Counter, defaultdict
 from pathlib import Path
 
-VERSION = "PP_FINAL_1.0"
+VERSION = "PP-TRAIN-2.0"
+ROOT = Path(__file__).resolve().parent
+DATA_DIR = ROOT / "data"
+OUT_DIR = ROOT / "artifacts"
+PROCESSED_DIR = OUT_DIR / "processed"
+MODEL_DIR = OUT_DIR / "models"
+REPORT_DIR = OUT_DIR / "reports"
 
-GIB = 1024 ** 3
-MIB = 1024 ** 2
+SPECIAL = {"PAD": 258, "BOS": 256, "EOS": 257}
+VOCAB_SIZE = 259
 
-FREE_SPACE_GB = 1.5
-TARGET_UTILIZATION = 80
-RANDOM_SEED = 20261228
-
-# ==========================================
-# PP PARAMETER CONFIGURATION
-# ==========================================
-
+# These are architecture configurations, not claims about trained models.
 TIERS = {
+    "SMALL":  {"layers": 12, "hidden": 768,  "heads": 12, "ffn": 2048, "context": 1024},
+    "MEDIUM": {"layers": 18, "hidden": 1024, "heads": 16, "ffn": 2816, "context": 1024},
+    "BIG":    {"layers": 24, "hidden": 2048, "heads": 16, "ffn": 5632, "context": 1024},
+    "MAX":    {"layers": 24, "hidden": 2048, "heads": 16, "ffn": 5632, "context": 1024},
+    "ULTRA":  {"layers": 32, "hidden": 3072, "heads": 24, "ffn": 8192, "context": 1024},
+}
 
-    "SMALL": {
-        "parameters": "100M-300M",
-        "min_parameters": 100_000_000,
-        "max_parameters": 300_000_000,
-        "layers": 12,
-        "hidden_size": 768,
-        "attention_heads": 12,
-        "kv_heads": 4,
-        "ffn_size": 2048,
-        "context_length": 2048,
-        "precision": ["FP16", "BF16", "INT8", "INT4"]
-    },
+GENERIC_MARKERS = (
+    "here is an example",
+    "this is an example",
+    "in conclusion",
+    "the answer is",
+    "follow best practices",
+    "use appropriate tools",
+    "problem evidence example limitations",
+)
 
-    "MEDIUM": {
-        "parameters": "300M-1B",
-        "min_parameters": 300_000_000,
-        "max_parameters": 1_000_000_000,
-        "layers": 18,
-        "hidden_size": 1024,
-        "attention_heads": 16,
-        "kv_heads": 4,
-        "ffn_size": 2816,
-        "context_length": 4096,
-        "precision": ["BF16", "FP16", "INT8", "INT4"]
-    },
+def ensure_dirs():
+    for p in (DATA_DIR, OUT_DIR, PROCESSED_DIR, MODEL_DIR, REPORT_DIR):
+        p.mkdir(parents=True, exist_ok=True)
 
-    "BIG": {
-        "parameters": "1B-3B",
-        "min_parameters": 1_000_000_000,
-        "max_parameters": 3_000_000_000,
-        "layers": 24,
-        "hidden_size": 2048,
-        "attention_heads": 16,
-        "kv_heads": 4,
-        "ffn_size": 5632,
-        "context_length": 8192,
-        "precision": ["BF16", "FP16", "INT8", "INT4"]
-    },
+def log(msg):
+    print(f"[PP] {msg}", flush=True)
 
-    "MAX": {
-        "parameters": "HARDWARE_ADAPTIVE",
-        "min_parameters": None,
-        "max_parameters": None,
-        "layers": "AUTO",
-        "hidden_size": "AUTO",
-        "attention_heads": "AUTO",
-        "kv_heads": "AUTO",
-        "ffn_size": "AUTO",
-        "context_length": "DYNAMIC",
-        "precision": [
-            "BF16", "FP16", "INT8", "INT4", "INT2"
-        ]
-    },
+def sha(text):
+    return hashlib.sha256(text.encode("utf-8", errors="replace")).digest()
 
-    "ULTRA": {
-        "parameters": "3B-7B",
-        "min_parameters": 3_000_000_000,
-        "max_parameters": 7_000_000_000,
-        "layers": 32,
-        "hidden_size": 3072,
-        "attention_heads": 24,
-        "kv_heads": 8,
-        "ffn_size": 8192,
-        "context_length": 16384,
-        "precision": ["BF16", "FP16", "INT8", "INT4"]
+def discover_datasets():
+    ignored = {
+        "cleaned_train.jsonl.gz",
+        "cleaned_val.jsonl.gz",
     }
-}
+    found = []
+    for p in ROOT.rglob("*"):
+        if not p.is_file():
+            continue
+        if p.name in ignored or ".git" in p.parts:
+            continue
+        if "artifacts" in p.parts or "venv" in p.parts or "__pycache__" in p.parts:
+            continue
+        if p.suffix.lower() in (".jsonl", ".ndjson"):
+            found.append(p)
+    return sorted(found)
 
+def extract_pair(obj):
+    if not isinstance(obj, dict):
+        return None
 
-# ==========================================
-# DATA DOMAINS
-# ==========================================
+    prompt_keys = (
+        "instruction", "prompt", "question", "input",
+        "user", "query", "task"
+    )
+    answer_keys = (
+        "output", "answer", "response", "completion",
+        "assistant", "target"
+    )
 
-DOMAINS = {
+    prompt = next(
+        (obj.get(k) for k in prompt_keys
+         if isinstance(obj.get(k), str) and obj.get(k).strip()),
+        ""
+    )
+    answer = next(
+        (obj.get(k) for k in answer_keys
+         if isinstance(obj.get(k), str) and obj.get(k).strip()),
+        ""
+    )
 
-    "math": [
-        "algebra", "geometry", "calculus",
-        "probability", "statistics", "number theory"
-    ],
+    if not prompt or not answer:
+        messages = obj.get("messages")
+        if isinstance(messages, list):
+            user_parts, assistant_parts = [], []
+            for m in messages:
+                if not isinstance(m, dict):
+                    continue
+                role = str(m.get("role", "")).lower()
+                content = m.get("content", "")
+                if not isinstance(content, str):
+                    continue
+                if role in ("user", "human"):
+                    user_parts.append(content)
+                elif role in ("assistant", "bot"):
+                    assistant_parts.append(content)
+            prompt = prompt or "\n".join(user_parts)
+            answer = answer or "\n".join(assistant_parts)
 
-    "reasoning": [
-        "logical reasoning", "deduction",
-        "induction", "multi-step reasoning"
-    ],
+    if not prompt.strip() or not answer.strip():
+        return None
 
-    "programming": [
-        "Python", "Rust", "Kotlin",
-        "Java", "C", "algorithms"
-    ],
-
-    "planning": [
-        "task planning", "dependency analysis",
-        "resource management"
-    ],
-
-    "operating_systems": [
-        "memory management", "processes",
-        "scheduling", "filesystems", "syscalls"
-    ],
-
-    "networking": [
-        "TCP/IP", "DNS", "routing",
-        "TLS", "network diagnostics"
-    ],
-
-    "cybersecurity": [
-        "defensive security", "access control",
-        "logging", "secure configuration"
-    ],
-
-    "science": [
-        "physics", "chemistry", "biology",
-        "scientific reasoning"
-    ],
-
-    "writing": [
-        "technical writing", "documentation",
-        "explanations", "summarization"
-    ],
-
-    "conversation": [
-        "instruction following", "clarification",
-        "context retention", "helpful responses"
-    ]
-}
-
-
-# ==========================================
-# SYNTHETIC DATA GENERATOR
-# ==========================================
-
-def generate_record(index, rng):
-
-    domain_names = list(DOMAINS)
-
-    domain = domain_names[index % len(domain_names)]
-
-    topic = rng.choice(DOMAINS[domain])
-
-    difficulty = rng.choice([
-        "beginner",
-        "intermediate",
-        "advanced"
-    ])
-
-    a = rng.randint(2, 999)
-    b = rng.randint(2, 999)
-
-    if domain == "math":
-
-        instruction = (
-            f"Explain {topic} using {a} and {b}. "
-            "Show the reasoning and verify the answer."
-        )
-
-        output = (
-            f"First identify the mathematical operation. "
-            f"{a} multiplied by {b} equals {a*b}. "
-            f"Verify by dividing {a*b} by {a}, obtaining {b}. "
-            "Explain the method and its assumptions."
-        )
-
-    elif domain == "programming":
-
-        instruction = (
-            f"Explain {topic} at {difficulty} level. "
-            "Provide an example, tests and edge cases."
-        )
-
-        output = (
-            "Define inputs, outputs and failure conditions.\n"
-            "Use a small reproducible example.\n"
-            "Test normal input, empty input and invalid input.\n"
-            "Explain expected behavior and error handling."
-        )
-
-    elif domain == "cybersecurity":
-
-        instruction = (
-            f"Explain defensive practices for {topic}."
-        )
-
-        output = (
-            "1. Inventory assets.\n"
-            "2. Apply security updates.\n"
-            "3. Enforce least privilege.\n"
-            "4. Monitor logs.\n"
-            "5. Maintain tested backups.\n"
-            "6. Verify controls in authorized environments."
-        )
-
-    else:
-
-        instruction = (
-            f"Explain {topic} at {difficulty} level. "
-            "Include examples, reasoning and limitations."
-        )
-
-        output = (
-            "Define the problem precisely.\n"
-            "Identify relevant evidence.\n"
-            "Separate assumptions from facts.\n"
-            "Work through an example.\n"
-            "Check the result independently.\n"
-            "Explain limitations."
-        )
+    category = obj.get("category", obj.get("domain", obj.get("topic", "general")))
+    if not isinstance(category, str):
+        category = "general"
 
     return {
-        "id": f"PP-{index:012d}",
-        "domain": domain,
-        "topic": topic,
-        "difficulty": difficulty,
-        "instruction": instruction,
-        "input": "",
-        "output": output,
-        "source": "PP_SYNTHETIC",
-        "version": VERSION
+        "instruction": prompt.strip(),
+        "output": answer.strip(),
+        "category": category.strip().lower()[:80] or "general",
     }
 
-
-# ==========================================
-# HARDWARE DETECTION
-# ==========================================
-
-def detect_hardware():
-
-    info = {
-        "platform": platform.platform(),
-        "processor": platform.processor(),
-        "cpu_count": os.cpu_count(),
-        "ram_bytes": None,
-        "gpu": [],
-        "npu": "not_detected"
-    }
-
-    try:
-
-        import psutil
-
-        info["ram_bytes"] = psutil.virtual_memory().total
-
-    except ImportError:
-
-        pass
-
-    try:
-
-        import torch
-
-        if torch.cuda.is_available():
-
-            for i in range(torch.cuda.device_count()):
-
-                info["gpu"].append({
-                    "name": torch.cuda.get_device_name(i),
-                    "memory": torch.cuda.get_device_properties(i).total_memory
-                })
-
-        if hasattr(torch.backends, "mps"):
-
-            info["apple_mps"] = torch.backends.mps.is_available()
-
-    except ImportError:
-
-        pass
-
-    return info
-
-
-# ==========================================
-# PPMD CONFIGURATION GENERATOR
-# ==========================================
-
-def generate_ppmd(output_dir, dataset_path, dataset_count, hardware):
-
-    files = []
-
-    for tier, parameters in TIERS.items():
-
-        config = {
-
-            "format": "PPMD",
-            "format_version": 2,
-            "project": "PP",
-            "version": VERSION,
-
-            "tier": tier,
-
-            "model": {
-
-                "family": "PP_NATIVE_TRANSFORMER",
-
-                "architecture": "PP_NATIVE",
-
-                "external_model": False,
-
-                "external_weights": False,
-
-                "train_from_scratch": True,
-
-                "parameters": parameters,
-
-                "attention": "GROUPED_QUERY_ATTENTION",
-
-                "feed_forward": "GATED_MLP",
-
-                "position_encoding": "ROTARY",
-
-                "tokenizer": "PP_NATIVE_TOKENIZER",
-
-                "context_policy": "DYNAMIC_CHUNKED_CONTEXT"
-
-            },
-
-            "training": {
-
-                "dataset": str(dataset_path),
-
-                "dataset_records": dataset_count,
-
-                "dataset_format": "JSONL",
-
-                "shuffle": True,
-
-                "streaming": True,
-
-                "optimizer": "AdamW",
-
-                "learning_rate": 0.0003,
-
-                "weight_decay": 0.1,
-
-                "warmup_ratio": 0.03,
-
-                "gradient_clip": 1.0,
-
-                "mixed_precision": "AUTO",
-
-                "gradient_accumulation": "AUTO",
-
-                "checkpoint_interval": 500,
-
-                "resume_training": True
-
-            },
-
-            "hardware": {
-
-                "detected": hardware,
-
-                "device": "AUTO_CPU_GPU_NPU",
-
-                "target_utilization": TARGET_UTILIZATION,
-
-                "adaptive_allocation": True,
-
-                "strict_memory_watchdog": True,
-
-                "thermal_monitoring": True,
-
-                "memory_pressure_actions": [
-                    "PAUSE",
-                    "RELEASE_TEMP_MEMORY",
-                    "WAIT",
-                    "NOTIFY",
-                    "RESUME_WHEN_SAFE"
-                ]
-
-            },
-
-            "runtime": {
-
-                "long_task_execution": True,
-
-                "dynamic_context": True,
-
-                "streaming": True,
-
-                "memory_retrieval": True,
-
-                "checkpoint_recovery": True,
-
-                "no_fixed_global_context_limit": True
-
-            },
-
-            "compatibility": {
-
-                "qwen": False,
-
-                "llama": False,
-
-                "llama_cpp": False,
-
-                "gguf": False,
-
-                "external_base_model": False
-
-            },
-
-            "status": {
-
-                "configuration_created": True,
-
-                "trained_weights_created": False,
-
-                "runtime_implementation_required": True
-
-            }
-
-        }
-
-        path = output_dir / f"PP_{tier}.ppmd"
-
-        path.write_text(
-            json.dumps(config, ensure_ascii=False, indent=2),
-            encoding="utf-8"
+def quality_check(record):
+    prompt = record["instruction"]
+    answer = record["output"]
+    combined = (prompt + "\n" + answer).strip()
+
+    if len(prompt) < 8 or len(answer) < 12:
+        return False, "too_short"
+
+    if len(combined) > 100_000:
+        return False, "too_long"
+
+    if prompt.lower() == answer.lower():
+        return False, "same_prompt_answer"
+
+    lines = [x.strip() for x in answer.splitlines() if x.strip()]
+    if len(lines) >= 4:
+        unique_ratio = len(set(lines)) / len(lines)
+        if unique_ratio < 0.35:
+            return False, "repeated_lines"
+
+    low = answer.lower()
+    if sum(marker in low for marker in GENERIC_MARKERS) >= 3:
+        return False, "template_like"
+
+    if len(set(answer)) < 5:
+        return False, "low_character_diversity"
+
+    return True, "accepted"
+
+def count_lines(files):
+    total = 0
+    for path in files:
+        log(f"Counting records: {path}")
+        opener = gzip.open if path.suffix == ".gz" else open
+        with opener(path, "rt", encoding="utf-8", errors="replace") as f:
+            for _ in f:
+                total += 1
+    return total
+
+class Bloom:
+    """Memory-bounded approximate duplicate detector."""
+    def __init__(self, expected, bits_per_item=12):
+        self.nbits = max(8, expected * bits_per_item)
+        self.buf = bytearray((self.nbits + 7) // 8)
+        self.k = 7
+
+    def _positions(self, digest):
+        a = int.from_bytes(digest[:8], "big")
+        b = int.from_bytes(digest[8:16], "big") | 1
+        for i in range(self.k):
+            yield (a + i * b) % self.nbits
+
+    def add_if_new(self, digest):
+        positions = list(self._positions(digest))
+        exists = all(
+            self.buf[p >> 3] & (1 << (p & 7))
+            for p in positions
+        )
+        if not exists:
+            for p in positions:
+                self.buf[p >> 3] |= 1 << (p & 7)
+        return not exists
+
+def audit_and_clean():
+    files = discover_datasets()
+    if not files:
+        raise RuntimeError(
+            "No JSONL dataset found. Put the original dataset in the repository "
+            "or in a data/ subfolder."
         )
 
-        files.append(path.name)
+    log(f"Found {len(files)} JSONL file(s).")
+    total = count_lines(files)
+    log(f"Input records: {total:,}")
 
-    return files
+    bloom = Bloom(max(total, 1))
+    counts = Counter()
+    categories = Counter()
+    answer_fingerprints = Counter()
+    train_path = PROCESSED_DIR / "cleaned_train.jsonl.gz"
+    val_path = PROCESSED_DIR / "cleaned_val.jsonl.gz"
 
+    # Original dataset files are read-only. Cleaned output is separate.
+    with gzip.open(train_path, "wt", encoding="utf-8", compresslevel=6) as train_out, \
+         gzip.open(val_path, "wt", encoding="utf-8", compresslevel=6) as val_out:
 
-# ==========================================
-# MAIN BUILD
-# ==========================================
+        for path in files:
+            opener = gzip.open if path.suffix == ".gz" else open
+            log(f"Processing: {path}")
 
-def main():
+            with opener(path, "rt", encoding="utf-8", errors="replace") as f:
+                for line_no, line in enumerate(f, 1):
+                    counts["seen"] += 1
 
-    parser = argparse.ArgumentParser()
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        counts["invalid_json"] += 1
+                        continue
 
-    parser.add_argument(
-        "--project",
-        default="PP_PROJECT"
-    )
+                    record = extract_pair(obj)
+                    if not record:
+                        counts["invalid_schema"] += 1
+                        continue
 
-    parser.add_argument(
-        "--free-gb",
-        type=float,
-        default=FREE_SPACE_GB
-    )
+                    accepted, reason = quality_check(record)
+                    if not accepted:
+                        counts[reason] += 1
+                        continue
 
-    parser.add_argument(
-        "--resume",
-        action="store_true"
-    )
+                    canonical = (
+                        record["instruction"].strip().lower()
+                        + "\n<PP-ANSWER>\n"
+                        + record["output"].strip().lower()
+                    )
+                    digest = sha(canonical)
 
-    parser.add_argument(
-        "--max-records",
-        type=int,
-        default=0
-    )
+                    if not bloom.add_if_new(digest):
+                        counts["duplicate_or_bloom_match"] += 1
+                        continue
 
-    args = parser.parse_args()
+                    # Stable split: same record always goes to the same set.
+                    split_value = int.from_bytes(digest[:8], "big") % 100
+                    record["_source"] = path.name
+                    record["_hash"] = digest.hex()
 
-    project = Path(args.project).resolve()
+                    encoded = json.dumps(
+                        record, ensure_ascii=False, separators=(",", ":")
+                    ) + "\n"
 
-    project.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+                    if split_value < 2:
+                        val_out.write(encoded)
+                        counts["validation"] += 1
+                    else:
+                        train_out.write(encoded)
+                        counts["training"] += 1
 
-    output_dir = project / "training_data_final"
+                    categories[record["category"]] += 1
+                    answer_fingerprints[sha(record["output"].lower()).hex()[:16]] += 1
+                    counts["accepted"] += 1
 
-    output_dir.mkdir(
-        parents=True,
-        exist_ok=True
-    )
+                    if counts["seen"] % 1_000_000 == 0:
+                        log(f"Scanned {counts['seen']:,}/{total:,}")
 
-    dataset = output_dir / "pp_master.jsonl"
-
-    report = output_dir / "PP_FINAL_REPORT.json"
-
-    if dataset.exists() and not args.resume:
-
-        print("[ERROR] Dataset already exists. Use --resume.")
-
-        return 1
-
-    existing = 0
-
-    if dataset.exists():
-
-        with dataset.open(
-            "r",
-            encoding="utf-8"
-        ) as f:
-
-            existing = sum(
-                1 for line in f if line.strip()
-            )
-
-    rng = random.Random(
-        RANDOM_SEED + existing
-    )
-
-    added = 0
-
-    free_limit = args.free_gb * GIB
-
-    print("=" * 55)
-    print("PP FINAL BUILDER")
-    print("=" * 55)
-
-    print("Dataset generation started.")
-
-    mode = "a" if args.resume else "w"
-
-    with dataset.open(
-        mode,
-        encoding="utf-8",
-        buffering=1
-    ) as f:
-
-        index = existing
-
-        while True:
-
-            free = shutil.disk_usage(
-                output_dir
-            ).free
-
-            if free <= free_limit + 96 * MIB:
-
-                print(
-                    f"[STOP] Free space: {free / GIB:.3f} GB"
-                )
-
-                break
-
-            if (
-                args.max_records
-                and existing + added >= args.max_records
-            ):
-
-                break
-
-            record = generate_record(
-                index,
-                rng
-            )
-
-            f.write(
-                json.dumps(
-                    record,
-                    ensure_ascii=False
-                ) + "\n"
-            )
-
-            index += 1
-            added += 1
-
-            if added % 1000 == 0:
-
-                f.flush()
-                os.fsync(f.fileno())
-
-            if added % 5000 == 0:
-
-                free = shutil.disk_usage(
-                    output_dir
-                ).free
-
-                print(
-                    f"[DATA] {existing + added:,} records | "
-                    f"Free: {free / GIB:.3f} GB"
-                )
-
-        f.flush()
-        os.fsync(f.fileno())
-
-    total = existing + added
-
-    print("\nDATA GENERATION FINISHED")
-    print("Total records:", f"{total:,}")
-
-    print("\nDetecting hardware...")
-
-    hardware = detect_hardware()
-
-    print(
-        json.dumps(
-            hardware,
-            ensure_ascii=False,
-            indent=2
-        )
-    )
-
-    print("\nGenerating all PPMD configurations...")
-
-    tier_files = generate_ppmd(
-        output_dir,
-        dataset,
-        total,
-        hardware
-    )
-
-    final_free = shutil.disk_usage(
-        output_dir
-    ).free
-
-    result = {
-
+    repeated_answers = sum(1 for n in answer_fingerprints.values() if n > 1)
+    report = {
         "version": VERSION,
-
-        "dataset_records": total,
-
-        "records_added": added,
-
-        "free_space_limit_gb": args.free_gb,
-
-        "final_free_space_gb": round(
-            final_free / GIB,
-            3
+        "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "source_files": [str(p.relative_to(ROOT)) for p in files],
+        "input_records": total,
+        "counts": dict(counts),
+        "categories": dict(categories.most_common()),
+        "unique_answer_fingerprints": len(answer_fingerprints),
+        "repeated_answer_fingerprint_groups": repeated_answers,
+        "duplicate_detection": (
+            "Bloom filter, 12 bits/item, 7 hash probes; "
+            "possible small false-positive rate"
         ),
-
-        "dataset": str(dataset),
-
-        "tiers": tier_files,
-
-        "parameter_targets": {
-            tier: config["parameters"]
-            for tier, config in TIERS.items()
+        "outputs": {
+            "train": str(train_path.relative_to(ROOT)),
+            "validation": str(val_path.relative_to(ROOT)),
         },
-
-        "hardware": hardware,
-
-        "training_performed": False,
-
-        "weights_created": False,
-
-        "note": (
-            "Synthetic dataset and PPMD configurations generated. "
-            "Actual model training requires PP training runtime."
-        )
-
+        "warning": (
+            "Filtering and deduplication do not verify factual correctness. "
+            "Review samples and use a separate trusted evaluation set."
+        ),
     }
 
-    report.write_text(
-        json.dumps(
-            result,
-            ensure_ascii=False,
-            indent=2
+    report_path = REPORT_DIR / "DATA_AUDIT_REPORT.json"
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2),
+        encoding="utf-8"
+    )
+    log(f"Accepted: {counts['accepted']:,}")
+    log(f"Training: {counts['training']:,}")
+    log(f"Validation: {counts['validation']:,}")
+    log(f"Report: {report_path}")
+    return report
+
+def require_torch():
+    try:
+        import torch
+        import torch.nn as nn
+    except ImportError as e:
+        raise RuntimeError(
+            "PyTorch is missing. Install torch on the GPU runner."
+        ) from e
+    return torch, nn
+
+def build_model_class(torch, nn):
+    class PPBlock(nn.Module):
+        def __init__(self, hidden, heads, ffn, dropout=0.0):
+            super().__init__()
+            self.norm1 = nn.LayerNorm(hidden)
+            self.attn = nn.MultiheadAttention(
+                hidden, heads, dropout=dropout, batch_first=True
+            )
+            self.norm2 = nn.LayerNorm(hidden)
+            self.ff = nn.Sequential(
+                nn.Linear(hidden, ffn),
+                nn.GELU(),
+                nn.Linear(ffn, hidden),
+            )
+
+        def forward(self, x, mask):
+            h = self.norm1(x)
+            a, _ = self.attn(
+                h, h, h, attn_mask=mask,
+                need_weights=False, is_causal=True
+            )
+            x = x + a
+            x = x + self.ff(self.norm2(x))
+            return x
+
+    class PPModel(nn.Module):
+        def __init__(self, cfg):
+            super().__init__()
+            self.context = cfg["context"]
+            self.token = nn.Embedding(VOCAB_SIZE, cfg["hidden"])
+            self.position = nn.Embedding(cfg["context"], cfg["hidden"])
+            self.blocks = nn.ModuleList([
+                PPBlock(
+                    cfg["hidden"], cfg["heads"], cfg["ffn"]
+                )
+                for _ in range(cfg["layers"])
+            ])
+            self.norm = nn.LayerNorm(cfg["hidden"])
+            self.head = nn.Linear(cfg["hidden"], VOCAB_SIZE, bias=False)
+            self.head.weight = self.token.weight
+
+        def forward(self, ids):
+            batch, length = ids.shape
+            pos = torch.arange(length, device=ids.device).unsqueeze(0)
+            x = self.token(ids) + self.position(pos)
+            mask = torch.triu(
+                torch.ones(length, length, device=ids.device, dtype=torch.bool),
+                diagonal=1
+            )
+            for block in self.blocks:
+                x = block(x, mask)
+            return self.head(self.norm(x))
+
+    return PPModel
+
+def record_to_bytes(obj):
+    pair = extract_pair(obj)
+    if not pair:
+        return None
+    text = (
+        "### Instruction\n" + pair["instruction"]
+        + "\n### Response\n" + pair["output"]
+    )
+    raw = text.encode("utf-8", errors="replace")
+    return bytes([SPECIAL["BOS"]]) + raw + bytes([SPECIAL["EOS"]])
+
+def stream_batches(path, batch_size, context, device, seed=1234):
+    rng = random.Random(seed)
+    while True:
+        rows = []
+        with gzip.open(path, "rt", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                try:
+                    obj = json.loads(line)
+                    raw = record_to_bytes(obj)
+                    if not raw or len(raw) < 3:
+                        continue
+                    if len(raw) > context + 1:
+                        start = rng.randrange(0, len(raw) - context)
+                        raw = raw[start:start + context + 1]
+                    rows.append(raw)
+                    if len(rows) >= batch_size:
+                        break
+                except Exception:
+                    continue
+
+        if not rows:
+            raise RuntimeError(f"No usable training rows in {path}")
+
+        x = torch_full = None
+        import torch
+        x = torch.full(
+            (len(rows), context), SPECIAL["PAD"],
+            dtype=torch.long, device=device
+        )
+        y = torch.full(
+            (len(rows), context), -100,
+            dtype=torch.long, device=device
+        )
+        for i, row in enumerate(rows):
+            ids = list(row)
+            n = min(len(ids) - 1, context)
+            if n > 0:
+                x[i, :n] = torch.tensor(ids[:n], device=device)
+                y[i, :n] = torch.tensor(ids[1:n + 1], device=device)
+        yield x, y
+
+def estimate_min_vram_gb(tier):
+    # Conservative rough screening only, not a guarantee.
+    return {
+        "SMALL": 12,
+        "MEDIUM": 24,
+        "BIG": 48,
+        "MAX": 48,
+        "ULTRA": 80,
+    }[tier]
+
+def train(tier, steps, batch_size, learning_rate, resume=True):
+    torch, nn = require_torch()
+
+    if not torch.cuda.is_available():
+        raise RuntimeError(
+            "Training requires an NVIDIA CUDA GPU. "
+            "Audit can run on CPU, but model training will not pretend to run."
+        )
+
+    device = torch.device("cuda")
+    props = torch.cuda.get_device_properties(0)
+    vram_gb = props.total_memory / (1024 ** 3)
+    required = estimate_min_vram_gb(tier)
+
+    log(f"GPU: {props.name}")
+    log(f"VRAM: {vram_gb:.1f} GB")
+    log(f"Tier: {tier}; rough VRAM screening: {required} GB")
+
+    if vram_gb < required:
+        raise RuntimeError(
+            f"Insufficient GPU VRAM for the selected tier. "
+            f"Detected {vram_gb:.1f} GB; screening threshold {required} GB. "
+            "Choose a smaller tier or a larger GPU."
+        )
+
+    train_file = PROCESSED_DIR / "cleaned_train.jsonl.gz"
+    val_file = PROCESSED_DIR / "cleaned_val.jsonl.gz"
+    if not train_file.exists() or not val_file.exists():
+        raise RuntimeError("Run audit first to create processed datasets.")
+
+    cfg = dict(TIERS[tier])
+    cfg["tier"] = tier
+    cfg["vocab_size"] = VOCAB_SIZE
+    cfg["special_tokens"] = SPECIAL
+    cfg["architecture"] = "PP-Decoder-Transformer"
+    cfg["pretrained_weights"] = False
+
+    Model = build_model_class(torch, nn)
+    model = Model(cfg).to(device)
+    params = sum(p.numel() for p in model.parameters())
+    log(f"Actual parameter count: {params:,}")
+
+    # AdamW states consume substantial additional VRAM.
+    optimizer = torch.optim.AdamW(
+        model.parameters(), lr=learning_rate, betas=(0.9, 0.95),
+        weight_decay=0.1
+    )
+    scaler = torch.amp.GradScaler("cuda", enabled=True)
+
+    ckpt_path = MODEL_DIR / f"PP_{tier}_checkpoint.pt"
+    start_step = 0
+    if resume and ckpt_path.exists():
+        log(f"Resuming checkpoint: {ckpt_path}")
+        ckpt = torch.load(ckpt_path, map_location=device, weights_only=False)
+        model.load_state_dict(ckpt["model"])
+        optimizer.load_state_dict(ckpt["optimizer"])
+        start_step = int(ckpt.get("step", 0))
+
+    model.train()
+    batch_iter = stream_batches(
+        train_file, batch_size, cfg["context"], device
+    )
+    history = []
+    started = time.time()
+
+    for step in range(start_step, steps):
+        x, y = next(batch_iter)
+        optimizer.zero_grad(set_to_none=True)
+
+        with torch.autocast(device_type="cuda", dtype=torch.float16):
+            logits = model(x)
+            loss = nn.functional.cross_entropy(
+                logits.reshape(-1, VOCAB_SIZE),
+                y.reshape(-1),
+                ignore_index=-100
+            )
+
+        scaler.scale(loss).backward()
+        scaler.unscale_(optimizer)
+        torch.nn.utils.clip_grad_norm_(model.parameters(), 1.0)
+        scaler.step(optimizer)
+        scaler.update()
+
+        value = float(loss.detach().cpu())
+        history.append(value)
+
+        if (step + 1) % 25 == 0 or step == start_step:
+            log(
+                f"step={step + 1}/{steps} "
+                f"loss={value:.5f} "
+                f"elapsed={time.time() - started:.1f}s"
+            )
+
+        if (step + 1) % 100 == 0:
+            torch.save({
+                "model": model.state_dict(),
+                "optimizer": optimizer.state_dict(),
+                "step": step + 1,
+                "config": cfg,
+            }, ckpt_path)
+
+    # Save final weights using safetensors (non-pickle weight format).
+    try:
+        from safetensors.torch import save_file
+    except ImportError as e:
+        raise RuntimeError("Install safetensors before training.") from e
+
+    safe_path = MODEL_DIR / f"PP_{tier}.safetensors"
+    state = {
+        k: v.detach().cpu().contiguous()
+        for k, v in model.state_dict().items()
+    }
+    save_file(state, str(safe_path))
+
+    weight_bytes = safe_path.read_bytes()
+    weight_hash = hashlib.sha256(weight_bytes).hexdigest()
+
+    metadata = {
+        "format": "PPMD2",
+        "format_version": 2,
+        "model_name": f"PP_{tier}",
+        "tier": tier,
+        "architecture": cfg,
+        "parameter_count": params,
+        "training_steps": steps,
+        "starting_step": start_step,
+        "final_loss": history[-1] if history else None,
+        "weights_created": True,
+        "pretrained_weights": False,
+        "weights_format": "safetensors",
+        "weights_sha256": weight_hash,
+        "created_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        "runtime_note": (
+            "PPMD2 container. The PP inference runtime must implement "
+            "this metadata + safetensors payload format."
         ),
+    }
+
+    meta_bytes = json.dumps(
+        metadata, ensure_ascii=False, separators=(",", ":")
+    ).encode("utf-8")
+
+    ppmd_path = MODEL_DIR / f"PP_{tier}.ppmd"
+    with ppmd_path.open("wb") as f:
+        f.write(b"PPMD2\x00")
+        f.write(struct.pack(">Q", len(meta_bytes)))
+        f.write(meta_bytes)
+        f.write(weight_bytes)
+
+    report = {
+        "version": VERSION,
+        "tier": tier,
+        "gpu": props.name,
+        "vram_gb": round(vram_gb, 2),
+        "parameter_count": params,
+        "steps": steps,
+        "initial_checkpoint_step": start_step,
+        "final_loss": history[-1] if history else None,
+        "loss_samples": history[-20:],
+        "weights": str(safe_path.relative_to(ROOT)),
+        "ppmd": str(ppmd_path.relative_to(ROOT)),
+        "weights_sha256": weight_hash,
+        "training_performed": True,
+        "weights_created": True,
+        "validation_status": "NOT_RUN",
+        "note": (
+            "A falling training loss is not proof of generalization. "
+            "Run an independent held-out evaluation before calling this model validated."
+        ),
+    }
+
+    report_path = REPORT_DIR / f"TRAIN_{tier}_REPORT.json"
+    report_path.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2),
         encoding="utf-8"
     )
 
-    print("\n" + "=" * 55)
-    print("PP BUILD FINISHED")
-    print("=" * 55)
+    log(f"Created: {safe_path}")
+    log(f"Created: {ppmd_path}")
+    log(f"Report: {report_path}")
 
-    print("Records:", f"{total:,}")
+def main():
+    ensure_dirs()
 
-    print("PPMD files:")
-
-    for filename in tier_files:
-
-        print(" -", filename)
-
-    print(
-        "Remaining disk:",
-        round(final_free / GIB, 3),
-        "GB"
+    parser = argparse.ArgumentParser(description="PP independent training pipeline")
+    parser.add_argument("--mode", choices=["audit", "train", "all"], default="audit")
+    parser.add_argument(
+        "--tier", choices=list(TIERS.keys()), default="SMALL"
     )
+    parser.add_argument("--steps", type=int, default=1000)
+    parser.add_argument("--batch-size", type=int, default=1)
+    parser.add_argument("--lr", type=float, default=3e-4)
+    parser.add_argument("--no-resume", action="store_true")
+    args = parser.parse_args()
 
-    print("Report:", report)
+    if args.steps < 1:
+        raise ValueError("--steps must be at least 1")
+    if args.batch_size < 1:
+        raise ValueError("--batch-size must be at least 1")
 
-    return 0
+    log(f"PP pipeline {VERSION}")
+    log("No external pretrained model will be downloaded or loaded.")
 
+    if args.mode in ("audit", "all"):
+        audit_and_clean()
+
+    if args.mode in ("train", "all"):
+        train(
+            args.tier,
+            args.steps,
+            args.batch_size,
+            args.lr,
+            resume=not args.no_resume
+        )
+
+    log("Requested pipeline stages completed.")
 
 if __name__ == "__main__":
-
-    sys.exit(main())
+    try:
+        main()
+    except Exception as exc:
+        log(f"FATAL: {type(exc).__name__}: {exc}")
+        sys.exit(1)

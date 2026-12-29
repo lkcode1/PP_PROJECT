@@ -67,12 +67,12 @@ class DataQualityTests(unittest.TestCase):
                             "instruction": f"Explain task {domain} number {i:04d} in detail.",
                             "output": f"Verified unique response for domain {domain}, record {i:04d}, with enough explanatory detail.",
                         }
-                        f.write(json.dumps(row) + "\\n")
+                        f.write(json.dumps(row) + "\n")
 
-            with patch.object(pp, "ROOT", root), \\
-                 patch.object(pp, "DATA_DIR", data_dir), \\
-                 patch.object(pp, "OUT_DIR", out_dir), \\
-                 patch.object(pp, "PROCESSED_DIR", processed_dir), \\
+            with patch.object(pp, "ROOT", root), \
+                 patch.object(pp, "DATA_DIR", data_dir), \
+                 patch.object(pp, "OUT_DIR", out_dir), \
+                 patch.object(pp, "PROCESSED_DIR", processed_dir), \
                  patch.object(pp, "REPORT_DIR", report_dir):
                 report = pp.audit_and_clean()
 

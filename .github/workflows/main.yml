@@ -56,7 +56,7 @@ jobs:
     name: PP ${{ inputs.mode }} - ${{ inputs.tier }}
 
     # audit는 GitHub 기본 러너, train/all은 GPU 자체 호스팅 러너
-    runs-on: ${{ inputs.mode == 'audit' && 'ubuntu-latest' || fromJSON('["self-hosted", "linux", "x64", "gpu"]') }}
+    runs-on: ubuntu-latest
 
     timeout-minutes: 360
 

@@ -1055,7 +1055,6 @@ def resolve_tier_config(tier, vram_bytes=None):
     cfg.update({
         "layers": int(layers),
         "target_parameters": actual_max_params,
-        "max_memory_budget_bytes": int(vram_bytes * 0.80),
     })
     return cfg
 

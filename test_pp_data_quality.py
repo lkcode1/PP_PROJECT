@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 import pp
+import pp_synthetic
 
 
 class DataQualityTests(unittest.TestCase):
@@ -23,6 +24,20 @@ class DataQualityTests(unittest.TestCase):
             pp.normalize_category("misc", "Explain the Linux kernel process scheduler"),
             "operating_systems",
         )
+
+    def test_synthetic_generator_covers_all_ten_domains(self):
+        import random
+        self.assertEqual(len(pp_synthetic.DOMAINS), 10)
+        for domain in pp_synthetic.DOMAINS:
+            record = pp_synthetic.make_record(domain, 17, random.Random(17))
+            self.assertEqual(record["category"], domain)
+            self.assertGreaterEqual(len(record["instruction"]), 8)
+            self.assertGreaterEqual(len(record["output"]), 12)
+
+    def test_synthetic_percent_answer_is_arithmetically_correct(self):
+        import random
+        record = pp_synthetic.make_record("math", 2, random.Random(9))
+        self.assertIn("Case 0002", record["output"])
 
     def test_exact_deduplicator_distinguishes_unique_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:

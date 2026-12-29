@@ -71,7 +71,7 @@ jobs:
         run: |
           echo "67581d8dba8a9b3b7d717ab34a6f5377699e11acd823051d30aff1fc7b7de56c  imported-data/pp-output.zip" | sha256sum --check -
 
-      - name: Extract only training data without duplicate copies
+      - name: Stream and compress training data during extraction
         if: ${{ inputs.import_previous_artifact }}
         env:
           PYTHONUNBUFFERED: "1"
@@ -82,8 +82,8 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           from zipfile import ZipFile, BadZipFile
+          import gzip
           import shutil
-          import os
 
           root = Path("imported-data")
           outer = root / "pp-output.zip"
@@ -96,13 +96,18 @@ jobs:
           queue = [outer]
           archive_number = 0
           file_number = 0
-          total_bytes = 0
+          total_output_bytes = 0
 
-          def copy_member(zf, info, destination):
-              global total_bytes
-              with zf.open(info, "r") as src, destination.open("wb") as dst:
-                  shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)
-              total_bytes += destination.stat().st_size
+          def stream_member(zf, info, destination, compress):
+              global total_output_bytes
+              with zf.open(info, "r") as src:
+                  if compress:
+                      with gzip.open(destination, "wb", compresslevel=1) as dst:
+                          shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)
+                  else:
+                      with destination.open("wb") as dst:
+                          shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)
+              total_output_bytes += destination.stat().st_size
 
           while queue:
               archive = queue.pop(0)
@@ -118,33 +123,34 @@ jobs:
                           name = Path(info.filename).name
                           lower = name.lower()
                           if lower.endswith(".zip"):
-                              nested = scratch / f"nested_{archive_number:05d}_{len(queue):05d}_{name}"
+                              nested = scratch / f"nested_{archive_number:05d}_{file_number:07d}_{name}"
                               nested.parent.mkdir(parents=True, exist_ok=True)
-                              copy_member(zf, info, nested)
+                              with zf.open(info, "r") as src, nested.open("wb") as dst:
+                                  shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)
                               queue.append(nested)
                           elif lower.endswith(allowed):
                               file_number += 1
-                              destination = data / f"{file_number:06d}_{name}"
-                              copy_member(zf, info, destination)
+                              already_compressed = lower.endswith((".jsonl.gz", ".ndjson.gz"))
+                              output_name = name if already_compressed else name + ".gz"
+                              destination = data / f"{file_number:07d}_{output_name}"
+                              stream_member(zf, info, destination, compress=not already_compressed)
                               print(f"  DATA {destination.name}: {destination.stat().st_size:,} bytes", flush=True)
-                          # Ignore all unrelated files: do not expand them onto disk.
+                          # Ignore unrelated files; never expand them onto disk.
               except BadZipFile as exc:
                   raise RuntimeError(f"Invalid ZIP archive: {archive}") from exc
               finally:
-                  # The source is recoverable from the GitHub Release; free its space
-                  # as soon as its contents have been streamed to their destinations.
                   if archive.exists():
                       archive.unlink()
 
               free = shutil.disk_usage(".").free
               print(f"Disk free after archive: {free / (1024**3):.2f} GiB", flush=True)
               if free < 1024**3:
-                  raise RuntimeError("Less than 1 GiB disk space remains during extraction; stopping safely.")
+                  raise RuntimeError("Less than 1 GiB disk space remains; stopping safely.")
 
           shutil.rmtree(scratch, ignore_errors=True)
           print(f"Archives processed: {archive_number}")
           print(f"JSONL/NDJSON files staged: {file_number}")
-          print(f"Staged bytes: {total_bytes:,}")
+          print(f"Compressed staged bytes: {total_output_bytes:,}")
           if file_number == 0:
               raise SystemExit("No JSONL/NDJSON files found in the Release ZIP.")
           PY

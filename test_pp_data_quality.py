@@ -1,5 +1,8 @@
+import gzip
+import json
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import pp
@@ -36,8 +39,57 @@ class DataQualityTests(unittest.TestCase):
 
     def test_synthetic_percent_answer_is_arithmetically_correct(self):
         import random
+        rng = random.Random(9)
+        a, b = rng.randint(11, 997), rng.randint(3, 97)
         record = pp_synthetic.make_record("math", 2, random.Random(9))
-        self.assertIn("Case 0002", record["output"])
+        self.assertIn(f"{a*b/10:g}", record["output"])
+        self.assertIn(f"{b}% of {a*10}", record["instruction"])
+
+    def test_audit_preserves_all_accepted_records_and_writes_balanced_copy(self):
+        domains = list(pp_synthetic.DOMAINS)
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            source_dir = data_dir / "source"
+            out_dir = root / "artifacts"
+            processed_dir = out_dir / "processed"
+            report_dir = out_dir / "reports"
+            source_dir.mkdir(parents=True)
+            processed_dir.mkdir(parents=True)
+            report_dir.mkdir(parents=True)
+
+            source = source_dir / "records.jsonl"
+            with source.open("w", encoding="utf-8") as f:
+                for domain in domains:
+                    for i in range(100):
+                        row = {
+                            "category": domain,
+                            "instruction": f"Explain task {domain} number {i:04d} in detail.",
+                            "output": f"Verified unique response for domain {domain}, record {i:04d}, with enough explanatory detail.",
+                        }
+                        f.write(json.dumps(row) + "\\n")
+
+            with patch.object(pp, "ROOT", root), \\
+                 patch.object(pp, "DATA_DIR", data_dir), \\
+                 patch.object(pp, "OUT_DIR", out_dir), \\
+                 patch.object(pp, "PROCESSED_DIR", processed_dir), \\
+                 patch.object(pp, "REPORT_DIR", report_dir):
+                report = pp.audit_and_clean()
+
+            self.assertTrue(report["quality_gate"]["passed"])
+            self.assertEqual(report["counts"]["accepted"], 1000)
+            all_count = 0
+            balanced_count = 0
+            for path in (processed_dir / "cleaned_train.jsonl.gz",
+                         processed_dir / "cleaned_val.jsonl.gz"):
+                with gzip.open(path, "rt", encoding="utf-8") as f:
+                    all_count += sum(1 for _ in f)
+            for path in (processed_dir / "cleaned_train_balanced.jsonl.gz",
+                         processed_dir / "cleaned_val_balanced.jsonl.gz"):
+                with gzip.open(path, "rt", encoding="utf-8") as f:
+                    balanced_count += sum(1 for _ in f)
+            self.assertEqual(all_count, 1000)
+            self.assertEqual(balanced_count, 1000)
 
     def test_exact_deduplicator_distinguishes_unique_hashes(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -2,7 +2,7 @@
 #!/usr/bin/env python3
 # ============================================================
 # PP Native AI Training Pipeline
-# Version: PP-TRAIN-2.1
+# Version: PP-TRAIN-2.2
 #
 # No Qwen / Llama / llama.cpp / GGUF / external pretrained model.
 # Original datasets are read-only. Processed files are separate.
@@ -40,41 +40,35 @@ SPECIAL = {
 
 VOCAB_SIZE = 259
 
+# Target sizes are nominal parameter counts. The architecture is checked
+# against the actual instantiated parameter count before training/export.
+# Order: SMALL -> MEDIUM -> BIG -> ULTRA -> MAX.
 TIERS = {
     "SMALL": {
-        "layers": 12,
-        "hidden": 768,
-        "heads": 12,
-        "ffn": 2048,
-        "context": 1024,
+        "target_parameters": 700_000_000,
+        "layers": 16, "hidden": 1792, "heads": 16,
+        "ffn": 8576, "context": 1024,
     },
     "MEDIUM": {
-        "layers": 18,
-        "hidden": 1024,
-        "heads": 16,
-        "ffn": 2816,
-        "context": 1024,
+        "target_parameters": 1_500_000_000,
+        "layers": 13, "hidden": 3328, "heads": 16,
+        "ffn": 10624, "context": 1024,
     },
     "BIG": {
-        "layers": 24,
-        "hidden": 2048,
-        "heads": 16,
-        "ffn": 5632,
-        "context": 1024,
-    },
-    "MAX": {
-        "layers": 24,
-        "hidden": 2048,
-        "heads": 16,
-        "ffn": 5632,
-        "context": 1024,
+        "target_parameters": 3_000_000_000,
+        "layers": 18, "hidden": 4480, "heads": 16,
+        "ffn": 9600, "context": 1024,
     },
     "ULTRA": {
-        "layers": 32,
-        "hidden": 3072,
-        "heads": 24,
-        "ffn": 8192,
-        "context": 1024,
+        "target_parameters": 7_000_000_000,
+        "layers": 61, "hidden": 4224, "heads": 16,
+        "ffn": 5120, "context": 1024,
+    },
+    # MAX is calculated from the detected GPU's memory at runtime.
+    "MAX": {
+        "dynamic": True,
+        "hidden": 4096, "heads": 32,
+        "ffn": 11008, "context": 1024,
     },
 }
 
@@ -925,6 +919,8 @@ def stream_batches(
         errors="replace",
     ) as f:
 
+        valid_rows_in_pass = 0
+
         while True:
 
             rows = []
@@ -952,6 +948,7 @@ def stream_batches(
                         ]
 
                     rows.append(raw)
+                    valid_rows_in_pass += 1
 
                     if len(rows) >= batch_size:
                         break
@@ -961,7 +958,14 @@ def stream_batches(
 
             if not rows:
 
+                if valid_rows_in_pass == 0:
+                    raise RuntimeError(
+                        f"No valid training records found in {path}. "
+                        "Check the audited JSONL data."
+                    )
+
                 f.seek(0)
+                valid_rows_in_pass = 0
                 continue
 
             x = torch.full(
@@ -1008,15 +1012,54 @@ def stream_batches(
 # GPU REQUIREMENTS
 # ============================================================
 
-def estimate_min_vram_gb(tier):
+def estimate_min_vram_gb(tier, config=None):
+    # Full FP32 parameters + gradients + Adam moments are approximately
+    # 16 bytes/parameter before activations/workspaces. Reserve half of VRAM
+    # for that lower-bound state and half for runtime overhead.
+    if tier == "MAX":
+        return 1
+    target = int(TIERS[tier]["target_parameters"])
+    return math.ceil((target * 16 * 2) / (1024 ** 3))
 
-    return {
-        "SMALL": 12,
-        "MEDIUM": 24,
-        "BIG": 48,
-        "MAX": 48,
-        "ULTRA": 80,
-    }[tier]
+
+def resolve_tier_config(tier, vram_bytes=None):
+    cfg = dict(TIERS[tier])
+    if tier != "MAX":
+        cfg.pop("target_parameters", None)
+        return cfg
+
+    if vram_bytes is None:
+        raise RuntimeError("MAX requires detected GPU memory.")
+    hidden = cfg["hidden"]
+    ffn = cfg["ffn"]
+    context = cfg["context"]
+    # Match PPBlock's exact parameter formula: MHA projections/biases,
+    # two LayerNorms, and the two-layer GELU feed-forward network.
+    block_params = 4 * hidden * hidden + 2 * hidden * ffn + ffn + 9 * hidden
+    fixed_params = (VOCAB_SIZE + context + 2) * hidden
+    # 50% of total VRAM is budgeted for FP32 weights/gradients/Adam state.
+    # This is conservative and leaves the other half for activations and CUDA.
+    parameter_budget = int((vram_bytes * 0.50) // 16)
+    layers = (parameter_budget - fixed_params) // block_params
+    if layers < 1:
+        raise RuntimeError(
+            "GPU memory is insufficient even for the minimum MAX architecture."
+        )
+    cfg.update({
+        "layers": int(layers),
+        "target_parameters": int(fixed_params + layers * block_params),
+        "max_memory_budget_bytes": int(vram_bytes * 0.50),
+    })
+    return cfg
+
+
+def count_expected_parameters(cfg):
+    hidden = cfg["hidden"]
+    ffn = cfg["ffn"]
+    layers = cfg["layers"]
+    context = cfg["context"]
+    block = 4 * hidden * hidden + 2 * hidden * ffn + ffn + 9 * hidden
+    return layers * block + (VOCAB_SIZE + context + 2) * hidden
 
 
 # ============================================================
@@ -1054,8 +1097,9 @@ def evaluate(
             x, y = next(iterator)
 
             with torch.autocast(
-                device_type="cuda",
+                device_type=device.type,
                 dtype=torch.float16,
+                enabled=(device.type == "cuda"),
             ):
 
                 logits = model(x)
@@ -1170,20 +1214,19 @@ def train(
         / (1024 ** 3)
     )
 
-    required = estimate_min_vram_gb(
-        tier
-    )
+    cfg = resolve_tier_config(tier, props.total_memory)
+    required = estimate_min_vram_gb(tier, cfg)
 
     log(f"GPU: {props.name}")
     log(f"VRAM: {vram_gb:.2f} GB")
     log(f"Tier: {tier}")
+    log(f"Estimated minimum VRAM: {required} GB")
 
     if vram_gb < required:
-
         raise RuntimeError(
-            f"Insufficient VRAM. "
-            f"Detected {vram_gb:.2f} GB; "
-            f"screening threshold {required} GB."
+            f"Insufficient VRAM for {tier}: detected {vram_gb:.2f} GB; "
+            f"conservative minimum estimate {required} GB. "
+            "The target parameter count will not be reduced."
         )
 
     train_file = (
@@ -1206,9 +1249,7 @@ def train(
             "Validation dataset is missing. Run audit first."
         )
 
-    cfg = dict(
-        TIERS[tier]
-    )
+    cfg = dict(cfg)
 
     cfg.update({
         "tier": tier,
@@ -1230,9 +1271,25 @@ def train(
         for parameter in model.parameters()
     )
 
-    log(
-        f"Actual parameter count: {params:,}"
-    )
+    expected_params = count_expected_parameters(cfg)
+    log(f"Actual parameter count: {params:,}")
+    log(f"Architecture formula count: {expected_params:,}")
+    if params != expected_params:
+        raise RuntimeError(
+            f"Internal parameter-count mismatch: model={params:,}, "
+            f"formula={expected_params:,}."
+        )
+
+    target_params = int(cfg.get("target_parameters", expected_params))
+    if tier != "MAX":
+        relative_error = abs(params - target_params) / target_params
+        if relative_error > 0.001:
+            raise RuntimeError(
+                f"{tier} parameter target mismatch: actual={params:,}, "
+                f"target={target_params:,}, error={relative_error:.4%}. "
+                "Training stopped; model size was not silently changed."
+            )
+    log(f"Target parameter count: {target_params:,}")
 
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -1438,6 +1495,8 @@ def train(
         "tier": tier,
         "architecture": cfg,
         "parameter_count": params,
+        "target_parameter_count": target_params,
+        "parameter_count_error": (params - target_params),
         "training_steps": steps,
         "starting_step": start_step,
         "final_loss": (
@@ -1479,6 +1538,8 @@ def train(
             2,
         ),
         "parameter_count": params,
+        "target_parameter_count": target_params,
+        "parameter_count_error": (params - target_params),
         "steps_requested": steps,
         "initial_checkpoint_step": start_step,
         "final_loss": (
@@ -1556,6 +1617,12 @@ def main():
     )
 
     parser.add_argument(
+        "--all-tiers",
+        action="store_true",
+        help="Train SMALL, MEDIUM, BIG, ULTRA, MAX sequentially.",
+    )
+
+    parser.add_argument(
         "--steps",
         type=int,
         default=1000,
@@ -1612,13 +1679,20 @@ def main():
         "all",
     ):
 
-        train(
-            tier=args.tier,
-            steps=args.steps,
-            batch_size=args.batch_size,
-            learning_rate=args.lr,
-            resume=not args.no_resume,
+        selected_tiers = (
+            ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX"]
+            if args.all_tiers else [args.tier]
         )
+        for selected_tier in selected_tiers:
+            log(f"========== START {selected_tier} ==========")
+            train(
+                tier=selected_tier,
+                steps=args.steps,
+                batch_size=args.batch_size,
+                learning_rate=args.lr,
+                resume=not args.no_resume,
+            )
+            log(f"========== FINISHED {selected_tier} ==========")
 
     log(
         "Requested stages completed."

@@ -200,6 +200,42 @@ def count_records(files):
 # DATA NORMALIZATION
 # ============================================================
 
+def normalize_category(value, prompt):
+    """Normalize source labels and infer a domain from prompt content."""
+    raw = str(value or "general").strip().lower().replace("-", "_").replace(" ", "_")
+    aliases = {
+        "maths": "math", "mathematics": "math", "algebra": "math",
+        "coding": "programming", "software": "programming", "development": "programming",
+        "os": "operating_systems", "linux": "operating_systems", "windows": "operating_systems",
+        "net": "networking", "network": "networking",
+        "logic": "reasoning", "critical_thinking": "reasoning",
+        "physics": "science", "chemistry": "science", "biology": "science",
+        "infosec": "cybersecurity", "security": "cybersecurity",
+    }
+    raw = aliases.get(raw, raw)
+    known = {"math", "programming", "operating_systems", "networking",
+             "reasoning", "science", "writing", "conversation",
+             "planning", "cybersecurity"}
+    if raw in known:
+        return raw
+    text = str(prompt).lower()
+    rules = [
+        ("programming", r"\b(python|javascript|java|rust|kotlin|function|class|debug|code|algorithm|api|compiler|sql)\b"),
+        ("operating_systems", r"\b(linux|windows|kernel|process|filesystem|systemd|powershell|bash|terminal|driver)\b"),
+        ("networking", r"\b(tcp|udp|dns|http|https|router|subnet|ipv[46]|firewall|vpn|packet|socket)\b"),
+        ("cybersecurity", r"\b(vulnerability|threat|malware|encryption|authentication|penetration|cve|incident|forensics)\b"),
+        ("science", r"\b(physics|chemistry|biology|molecule|cell|gravity|energy|experiment|hypothesis)\b"),
+        ("writing", r"\b(essay|rewrite|proofread|caption|story|paragraph|email|translate|summarize)\b"),
+        ("planning", r"\b(plan|schedule|roadmap|timeline|budget|project|prioriti[sz]e)\b"),
+        ("reasoning", r"\b(reason|deduce|infer|compare|evaluate|evidence|logic|explain why)\b"),
+        ("math", r"\b(calculate|equation|algebra|probability|integral|derivative|fraction|percent|solve|\d+\s*[+*/=-])\b"),
+    ]
+    for name, pattern in rules:
+        if re.search(pattern, text):
+            return name
+    return "general"
+
+
 def extract_pair(obj):
 
     if not isinstance(obj, dict):
@@ -282,24 +318,12 @@ def extract_pair(obj):
     if not prompt.strip() or not answer.strip():
         return None
 
-    category = obj.get(
-        "category",
-        obj.get(
-            "domain",
-            obj.get("topic", "general"),
-        ),
-    )
-
-    if not isinstance(category, str):
-        category = "general"
-
+    category = obj.get("category", obj.get("domain", obj.get("topic", "general")))
+    category = normalize_category(category, prompt)
     return {
         "instruction": prompt.strip(),
         "output": answer.strip(),
-        "category": (
-            category.strip().lower()[:80]
-            or "general"
-        ),
+        "category": category,
     }
 
 

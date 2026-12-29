@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "pp.py"
+      - "test_pp_data_quality.py"
       - ".github/workflows/main.yml"
       - ".github/workflows/pp-static-validation.yml"
   workflow_dispatch:
@@ -27,6 +28,9 @@ jobs:
 
       - name: Compile Python source
         run: python -m py_compile pp.py
+
+      - name: Run data quality unit tests
+        run: python -m unittest -v test_pp_data_quality.py
 
       - name: Verify all fixed tier parameter targets
         run: |

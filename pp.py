@@ -1047,13 +1047,15 @@ def resolve_tier_config(tier, vram_bytes=None):
             "model will be mislabeled as MAX."
         )
     layers = (parameter_budget - fixed_params) // block_params
-    if layers < 1:
+    actual_max_params = int(fixed_params + layers * block_params)
+    if layers < 1 or actual_max_params < 7_000_000_000:
         raise RuntimeError(
-            "GPU memory is insufficient even for the minimum MAX architecture."
+            "Available GPU memory cannot support a MAX model larger than or "
+            "equal to the 7B ULTRA tier. No smaller model will be mislabeled as MAX."
         )
     cfg.update({
         "layers": int(layers),
-        "target_parameters": int(fixed_params + layers * block_params),
+        "target_parameters": actual_max_params,
         "max_memory_budget_bytes": int(vram_bytes * 0.50),
     })
     return cfg
@@ -1066,6 +1068,25 @@ def count_expected_parameters(cfg):
     context = cfg["context"]
     block = 4 * hidden * hidden + 2 * hidden * ffn + ffn + 9 * hidden
     return layers * block + (VOCAB_SIZE + context + 2) * hidden
+
+
+def validate_tier_configs():
+    order = ["SMALL", "MEDIUM", "BIG", "ULTRA", "MAX"]
+    results = {}
+    for tier in order[:-1]:
+        cfg = TIERS[tier]
+        if cfg["hidden"] % cfg["heads"] != 0:
+            raise RuntimeError(f"{tier}: hidden size must be divisible by attention heads.")
+        actual = count_expected_parameters(cfg)
+        target = int(cfg["target_parameters"])
+        error = abs(actual - target) / target
+        if error > 0.001:
+            raise RuntimeError(
+                f"{tier}: configured parameter count {actual:,} differs from "
+                f"target {target:,} by {error:.4%}; required tolerance is 0.1%."
+            )
+        results[tier] = (actual, target, error)
+    return results
 
 
 # ============================================================
@@ -1214,23 +1235,22 @@ def train(
     device = torch.device("cuda")
 
     props = torch.cuda.get_device_properties(0)
+    free_memory_bytes, total_memory_bytes = torch.cuda.mem_get_info(device)
+    total_vram_gb = total_memory_bytes / (1024 ** 3)
+    free_vram_gb = free_memory_bytes / (1024 ** 3)
 
-    vram_gb = (
-        props.total_memory
-        / (1024 ** 3)
-    )
-
-    cfg = resolve_tier_config(tier, props.total_memory)
+    cfg = resolve_tier_config(tier, free_memory_bytes)
     required = estimate_min_vram_gb(tier, cfg)
 
     log(f"GPU: {props.name}")
-    log(f"VRAM: {vram_gb:.2f} GB")
+    log(f"Total VRAM: {total_vram_gb:.2f} GB")
+    log(f"Free VRAM before model allocation: {free_vram_gb:.2f} GB")
     log(f"Tier: {tier}")
-    log(f"Estimated minimum VRAM: {required} GB")
+    log(f"Estimated minimum free VRAM: {required} GB")
 
-    if vram_gb < required:
+    if free_vram_gb < required:
         raise RuntimeError(
-            f"Insufficient VRAM for {tier}: detected {vram_gb:.2f} GB; "
+            f"Insufficient free VRAM for {tier}: available {free_vram_gb:.2f} GB; "
             f"conservative minimum estimate {required} GB. "
             "The target parameter count will not be reduced."
         )
@@ -1539,10 +1559,8 @@ def train(
         "version": VERSION,
         "tier": tier,
         "gpu": props.name,
-        "vram_gb": round(
-            vram_gb,
-            2,
-        ),
+        "total_vram_gb": round(total_vram_gb, 2),
+        "free_vram_before_training_gb": round(free_vram_gb, 2),
         "parameter_count": params,
         "target_parameter_count": target_params,
         "parameter_count_error": (params - target_params),
@@ -1664,6 +1682,11 @@ def main():
         )
 
     log(f"PP pipeline {VERSION}")
+    for tier, (actual, target, error) in validate_tier_configs().items():
+        log(
+            f"CONFIG OK {tier}: actual={actual:,}, target={target:,}, "
+            f"error={error:.4%}"
+        )
 
     log(
         "External pretrained models are disabled."

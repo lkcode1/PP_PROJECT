@@ -53,7 +53,7 @@ jobs:
 
       - name: Compile and verify PP tier parameter targets
         run: |
-          python -m py_compile pp.py
+          python -m py_compile pp.py pp_synthetic.py
           python -m unittest -v test_pp_data_quality.py
           python - <<'PY'
           import pp
@@ -188,6 +188,21 @@ jobs:
           PY
           echo "Disk after extraction:"
           df -h .
+
+      - name: Generate deterministic multi-domain synthetic coverage
+        run: |
+          python -u pp_synthetic.py --output data/synthetic/pp_synthetic.jsonl.gz --per-domain 1000
+          python - <<'PY'
+          import gzip, json
+          from collections import Counter
+          counts = Counter()
+          with gzip.open("data/synthetic/pp_synthetic.jsonl.gz", "rt", encoding="utf-8") as f:
+              for line in f:
+                  counts[json.loads(line)["category"]] += 1
+          print("Synthetic domain counts:", dict(counts))
+          if len(counts) != 10 or min(counts.values()) != 1000 or max(counts.values()) != 1000:
+              raise SystemExit("Synthetic domain coverage check failed.")
+          PY
 
       - name: Install project dependencies
         run: |

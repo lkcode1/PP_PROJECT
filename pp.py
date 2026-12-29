@@ -446,27 +446,20 @@ def audit_and_clean():
     answer_fingerprints = Counter()
     answer_sample_limit = 100_000
 
-    train_path = (
-        PROCESSED_DIR
-        / "cleaned_train.jsonl.gz"
-    )
+    train_path = PROCESSED_DIR / "cleaned_train.jsonl.gz"
+    val_path = PROCESSED_DIR / "cleaned_val.jsonl.gz"
+    balanced_train_path = PROCESSED_DIR / "cleaned_train_balanced.jsonl.gz"
+    balanced_val_path = PROCESSED_DIR / "cleaned_val_balanced.jsonl.gz"
 
-    val_path = (
-        PROCESSED_DIR
-        / "cleaned_val.jsonl.gz"
-    )
+    # Keep every accepted unique source record in the complete split files.
+    # Also create a separate capped-per-domain subset for more balanced training.
+    balanced_categories = Counter()
+    balanced_limit_per_category = 10_000
 
-    with gzip.open(
-        train_path,
-        "wt",
-        encoding="utf-8",
-        compresslevel=6,
-    ) as train_out, gzip.open(
-        val_path,
-        "wt",
-        encoding="utf-8",
-        compresslevel=6,
-    ) as val_out:
+    with gzip.open(train_path, "wt", encoding="utf-8", compresslevel=6) as train_out, \
+         gzip.open(val_path, "wt", encoding="utf-8", compresslevel=6) as val_out, \
+         gzip.open(balanced_train_path, "wt", encoding="utf-8", compresslevel=6) as balanced_train_out, \
+         gzip.open(balanced_val_path, "wt", encoding="utf-8", compresslevel=6) as balanced_val_out:
 
         for path in files:
 
@@ -503,9 +496,6 @@ def audit_and_clean():
                         continue
 
                     category_name = record["category"]
-                    if categories[category_name] >= MAX_RECORDS_PER_CATEGORY:
-                        counts["category_cap_excluded"] += 1
-                        continue
 
                     canonical = (
                         record["instruction"]
@@ -549,22 +539,23 @@ def audit_and_clean():
                     )
 
                     if split_value < 2:
-
                         val_out.write(encoded)
-
                         counts["validation"] += 1
-
+                        split_output = balanced_val_out
                     else:
-
                         train_out.write(encoded)
-
                         counts["training"] += 1
+                        split_output = balanced_train_out
+
+                    # Balanced subset is additional; complete train/validation
+                    # files above always retain every accepted unique record.
+                    if balanced_categories[category_name] < balanced_limit_per_category:
+                        split_output.write(encoded)
+                        balanced_categories[category_name] += 1
+                        counts["balanced_training_pool"] += 1
 
                     counts["accepted"] += 1
-
-                    categories[
-                        record["category"]
-                    ] += 1
+                    categories[category_name] += 1
 
                     if (
                         counts["accepted"]
@@ -622,21 +613,20 @@ def audit_and_clean():
         "passed": (
             category_total >= 1000
             and domains_meeting_threshold >= 6
-            and largest_category_share <= 0.70
             and repeated_answer_ratio <= 0.10
         ),
         "minimum_total_records": 1000,
         "minimum_records_per_domain": domain_minimum,
         "minimum_domains_meeting_threshold": 6,
-        "maximum_single_domain_share": 0.70,
         "largest_category_share": round(largest_category_share, 6),
+        "largest_category_share_is_warning_only": True,
         "domains_meeting_threshold": domains_meeting_threshold,
         "sampled_answer_records": sampled_answer_records,
         "repeated_answer_records_in_sample": repeated_answer_records,
         "repeated_answer_ratio_in_sample": round(repeated_answer_ratio, 6),
         "maximum_repeated_answer_ratio": 0.10,
         "small_or_missing_domains": small_domains,
-        "scope": "Structural distribution gate only; it does not prove factual correctness."
+        "scope": "Structural coverage and repetition gate only; it does not prove factual correctness. Domain imbalance is reported but does not delete or reject otherwise valid records."
     }
 
     report = {
@@ -669,8 +659,8 @@ def audit_and_clean():
         },
         "category_balancing": {
             "algorithm": "deterministic first-valid-record cap per normalized category",
-            "maximum_records_per_category": MAX_RECORDS_PER_CATEGORY,
-            "note": "Original inputs are unchanged. Excess records are excluded only from the derived training split."
+            "maximum_records_per_category": None,
+            "note": "All accepted unique records are retained in the complete train/validation outputs. A separate balanced subset is created for training; no source records are discarded."
         },
         "duplicate_detection": {
             "algorithm": "SQLite exact SHA-256 unique index",
@@ -680,12 +670,16 @@ def audit_and_clean():
         },
         "quality_gate": quality_gate,
         "outputs": {
-            "train": str(
-                train_path.relative_to(ROOT)
-            ),
-            "validation": str(
-                val_path.relative_to(ROOT)
-            ),
+            "train_all_accepted": str(train_path.relative_to(ROOT)),
+            "validation_all_accepted": str(val_path.relative_to(ROOT)),
+            "train_balanced": str(balanced_train_path.relative_to(ROOT)),
+            "validation_balanced": str(balanced_val_path.relative_to(ROOT)),
+        },
+        "training_balance": {
+            "method": "separate deterministic first-10000-per-domain balanced subset",
+            "maximum_per_domain": balanced_limit_per_category,
+            "domain_counts": dict(balanced_categories),
+            "complete_dataset_preserved": True,
         },
         "warning": (
             "Filtering does not establish factual correctness. "
@@ -1238,24 +1232,17 @@ def train(
             "The target parameter count will not be reduced."
         )
 
-    train_file = (
-        PROCESSED_DIR
-        / "cleaned_train.jsonl.gz"
-    )
-
-    val_file = (
-        PROCESSED_DIR
-        / "cleaned_val.jsonl.gz"
-    )
+    train_file = PROCESSED_DIR / "cleaned_train_balanced.jsonl.gz"
+    val_file = PROCESSED_DIR / "cleaned_val_balanced.jsonl.gz"
 
     if not train_file.exists():
         raise RuntimeError(
-            "Training dataset is missing. Run audit first."
+            "Balanced training dataset is missing. Run audit first."
         )
 
     if not val_file.exists():
         raise RuntimeError(
-            "Validation dataset is missing. Run audit first."
+            "Balanced validation dataset is missing. Run audit first."
         )
 
     cfg = dict(cfg)

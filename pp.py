@@ -1025,7 +1025,6 @@ def estimate_min_vram_gb(tier, config=None):
 def resolve_tier_config(tier, vram_bytes=None):
     cfg = dict(TIERS[tier])
     if tier != "MAX":
-        cfg.pop("target_parameters", None)
         return cfg
 
     if vram_bytes is None:
@@ -1040,6 +1039,12 @@ def resolve_tier_config(tier, vram_bytes=None):
     # 50% of total VRAM is budgeted for FP32 weights/gradients/Adam state.
     # This is conservative and leaves the other half for activations and CUDA.
     parameter_budget = int((vram_bytes * 0.50) // 16)
+    if parameter_budget < 7_000_000_000:
+        raise RuntimeError(
+            "MAX requires enough memory for at least the 7B ULTRA tier. "
+            "The available GPU cannot support a larger MAX model; no smaller "
+            "model will be mislabeled as MAX."
+        )
     layers = (parameter_budget - fixed_params) // block_params
     if layers < 1:
         raise RuntimeError(

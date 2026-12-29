@@ -96,6 +96,7 @@ jobs:
           queue = [outer]
           archive_number = 0
           file_number = 0
+          nested_number = 0
           total_output_bytes = 0
 
           def stream_member(zf, info, destination, compress):
@@ -123,7 +124,8 @@ jobs:
                           name = Path(info.filename).name
                           lower = name.lower()
                           if lower.endswith(".zip"):
-                              nested = scratch / f"nested_{archive_number:05d}_{file_number:07d}_{name}"
+                              nested_number += 1
+                              nested = scratch / f"nested_{nested_number:07d}_{name}"
                               nested.parent.mkdir(parents=True, exist_ok=True)
                               with zf.open(info, "r") as src, nested.open("wb") as dst:
                                   shutil.copyfileobj(src, dst, length=8 * 1024 * 1024)

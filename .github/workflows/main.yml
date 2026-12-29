@@ -50,6 +50,17 @@ jobs:
         with:
           python-version: "3.11"
 
+      - name: Compile and verify PP tier parameter targets
+        run: |
+          python -m py_compile pp.py
+          python - <<'PY'
+          import pp
+          results = pp.validate_tier_configs()
+          for tier, (actual, target, error) in results.items():
+              print(f"{tier}: actual={actual:,}; target={target:,}; error={error:.4%}")
+          print("Static PP architecture checks passed.")
+          PY
+
       - name: Download PP dataset from GitHub Release
         if: ${{ inputs.import_previous_artifact }}
         env:

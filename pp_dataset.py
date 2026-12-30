@@ -42,6 +42,8 @@ def normalize(raw,path):
     if "input" in raw:
         if not isinstance(raw["input"],str): return None,"invalid_input_type"
         r["input"]=raw["input"].strip()
+    for key in ("source_dataset","source_license","source_split","source_url"):
+        if key in raw: r[key]=str(raw[key])
     if len(r["instruction"])<8 or len(r["output"])<16: r["quality_flags"]=["very_short_text_review"]
     return r,None
 

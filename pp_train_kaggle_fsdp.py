@@ -193,7 +193,7 @@ def export_ppmd(model, cfg, params, steps, start_step, validation_loss, rank):
     REPORT_DIR.mkdir(parents=True, exist_ok=True)
     safe_path = MODEL_DIR / "PP_SMALL.safetensors"
     ppmd_path = MODEL_DIR / "PP_SMALL.ppmd"
-    save_file({k: v.contiguous() for k, v in state.items()}, str(safe_path))
+    save_file({k: v.detach().contiguous().clone() for k, v in state.items()}, str(safe_path))
     digest = pp.write_ppmd(safe_path, ppmd_path, {
         "format": "PPMD2",
         "format_version": 2,

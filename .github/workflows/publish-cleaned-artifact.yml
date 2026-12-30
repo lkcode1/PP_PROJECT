@@ -1,0 +1,98 @@
+name: Publish Existing PP Cleaned Dataset (Secretless Kaggle)
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "Successful audit workflow run ID"
+        required: true
+        default: "52717555715"
+      artifact_name:
+        description: "Exact Actions artifact name"
+        required: true
+        default: "PP-audit-SMALL-35"
+      release_tag:
+        description: "New public release tag (do not reuse 1.0-output)"
+        required: true
+        default: "pp-cleaned-2026-12-30-run35"
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Download the exact successful audit artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ inputs.artifact_name }}
+          run-id: ${{ inputs.run_id }}
+          repository: ${{ github.repository }}
+          github-token: ${{ github.token }}
+          path: downloaded
+
+      - name: Verify expected processed datasets and audit report
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Downloaded artifact tree:"
+          find downloaded -maxdepth 4 -type f -printf '%P %s bytes\\n' | sort
+          TRAIN="$(find downloaded -type f -name 'cleaned_train_balanced.jsonl.gz' -print -quit)"
+          VAL="$(find downloaded -type f -name 'cleaned_val_balanced.jsonl.gz' -print -quit)"
+          REPORT="$(find downloaded -type f -name 'DATA_AUDIT_REPORT.json' -print -quit)"
+          test -n "$TRAIN" && test -s "$TRAIN"
+          test -n "$VAL" && test -s "$VAL"
+          test -n "$REPORT" && test -s "$REPORT"
+          python - <<'PY'
+          import json, pathlib
+          p = pathlib.Path("downloaded")
+          reports = list(p.rglob("DATA_AUDIT_REPORT.json"))
+          if len(reports) != 1:
+              raise SystemExit(f"Expected exactly one DATA_AUDIT_REPORT.json, found {len(reports)}")
+          obj = json.loads(reports[0].read_text(encoding="utf-8"))
+          print(json.dumps(obj, ensure_ascii=False, indent=2)[:12000])
+          # Refuse to publish unless the audit explicitly passed its quality gate.
+          q = obj.get("quality_gate", {})
+          if q.get("passed") is not True:
+              raise SystemExit(f"Audit quality_gate.passed is not true: {q}")
+          PY
+
+      - name: Create public release archive from this exact artifact
+        shell: bash
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import hashlib, json, pathlib
+          root = pathlib.Path("downloaded")
+          files = sorted(p for p in root.rglob("*") if p.is_file())
+          manifest = []
+          for p in files:
+              h = hashlib.sha256()
+              with p.open("rb") as f:
+                  for chunk in iter(lambda: f.read(8 * 1024 * 1024), b""):
+                      h.update(chunk)
+              manifest.append({"path": p.relative_to(root).as_posix(),
+                               "size": p.stat().st_size, "sha256": h.hexdigest()})
+          pathlib.Path("PP_CLEANED_DATA_MANIFEST.json").write_text(
+              json.dumps({"source_run_id": 52717555715,
+                          "source_artifact": "PP-audit-SMALL-35",
+                          "files": manifest}, ensure_ascii=False, indent=2),
+              encoding="utf-8")
+          PY
+          zip -0 -qr pp-cleaned-data.zip downloaded PP_CLEANED_DATA_MANIFEST.json
+          sha256sum pp-cleaned-data.zip | tee pp-cleaned-data.zip.sha256
+          ls -lh pp-cleaned-data.zip pp-cleaned-data.zip.sha256
+
+      - name: Publish a new versioned public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release create "$RELEASE_TAG" pp-cleaned-data.zip pp-cleaned-data.zip.sha256 \\
+            --repo "$GITHUB_REPOSITORY" \\
+            --title "PP cleaned dataset - audit run 35" \\
+            --notes "Exact files downloaded from successful Actions run 52717555715, artifact PP-audit-SMALL-35. Source artifact SHA256: 459603f3503576276c87c39dbf4462a3336b3bbfffb62695f159c6acc97bc6ef. This release is separate from the obsolete 1.0-output dataset."

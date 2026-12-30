@@ -912,10 +912,13 @@ def record_to_bytes(obj):
         errors="replace",
     )
 
+    # Token IDs are not all byte values: BOS/EOS are 256/257.
+    # Keep the sequence as integer token IDs instead of forcing special
+    # tokens through bytes(), which only accepts values in [0, 255].
     return (
-        bytes([SPECIAL["BOS"]])
-        + raw
-        + bytes([SPECIAL["EOS"]])
+        [SPECIAL["BOS"]]
+        + list(raw)
+        + [SPECIAL["EOS"]]
     )
 
 

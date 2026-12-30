@@ -151,7 +151,7 @@ def make_record(row: dict[str, Any], source_hint: str | None = None) -> tuple[di
         "source": source,
         "source_dataset": source_dataset,
         "source_license": "collection-mit; upstream-license-unverified",
-        "source_url": COLLECTION_URL,
+        "source_url": (COLLECTION_URL + "/tree/main/data/cybersecurity/precinct6_cybersecurity/graph") if source == "precinct6_cybersecurity" else COLLECTION_URL,
         "source_category": str(row.get("category") or "unknown"),
     }
     return record, None
@@ -173,7 +173,7 @@ def _precinct_pair(row: dict[str, Any]) -> dict[str, Any]:
     metadata = {k: v for k, v in row.items() if k != "report_text"}
     return {
         "source": "precinct6_cybersecurity",
-        "source_dataset": f"{REPO}#data/cybersecurity/precinct6_cybersecurity/graph/attack_reports.jsonl",
+        "source_dataset": "unverified/precinct6_cybersecurity",
         "category": "cybersecurity",
         "instruction": (
             "Create a defensive incident-response summary from the following structured "
@@ -231,6 +231,8 @@ def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bo
         "collection_license": "MIT (as declared by collection card)",
         "upstream_license_policy": "Each source_dataset retains its own license; individual upstream licenses have not yet been independently verified. The record field is explicitly marked unverified.",
         "dataset_viewer_rows_declared": 16_748_976,
+        "limit": limit,
+        "partial_import": bool(limit and accepted >= limit),
         "input_records_scanned": total,
         "accepted_records": accepted,
         "rejected_counts": dict(rejected),

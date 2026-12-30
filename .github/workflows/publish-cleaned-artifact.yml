@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "Downloaded artifact tree:"
-          find downloaded -maxdepth 4 -type f -printf '%P %s bytes\\n' | sort
+          find downloaded -maxdepth 4 -type f -printf '%P %s bytes\n' | sort
           TRAIN="$(find downloaded -type f -name 'cleaned_train_balanced.jsonl.gz' -print -quit)"
           VAL="$(find downloaded -type f -name 'cleaned_val_balanced.jsonl.gz' -print -quit)"
           REPORT="$(find downloaded -type f -name 'DATA_AUDIT_REPORT.json' -print -quit)"
@@ -92,7 +92,4 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           set -euo pipefail
-          gh release create "$RELEASE_TAG" pp-cleaned-data.zip pp-cleaned-data.zip.sha256 \\
-            --repo "$GITHUB_REPOSITORY" \\
-            --title "PP cleaned dataset - audit run 35" \\
-            --notes "Exact files downloaded from successful Actions run 52717555715, artifact PP-audit-SMALL-35. Source artifact SHA256: 459603f3503576276c87c39dbf4462a3336b3bbfffb62695f159c6acc97bc6ef. This release is separate from the obsolete 1.0-output dataset."
+          gh release create "$RELEASE_TAG" pp-cleaned-data.zip pp-cleaned-data.zip.sha256 --repo "$GITHUB_REPOSITORY" --title "PP cleaned dataset - audit run 35" --notes "Exact files downloaded from successful Actions run 52717555715, artifact PP-audit-SMALL-35. Source artifact SHA256: 459603f3503576276c87c39dbf4462a3336b3bbfffb62695f159c6acc97bc6ef. This release is separate from the obsolete 1.0-output dataset."

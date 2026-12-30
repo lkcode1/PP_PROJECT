@@ -240,11 +240,14 @@ def main():
     parser.add_argument("--batch-size", type=int, default=2,
                         help="Global batch across both GPUs; 1 sample/GPU.")
     parser.add_argument("--lr", type=float, default=3e-4)
-    parser.add_argument("--save-every", type=int, default=100)
+    parser.add_argument("--save-every", type=int, default=100,
+                        help="Checkpoint interval; default 100 optimizer steps.")
+    parser.add_argument("--log-every", type=int, default=25,
+                        help="Print progress every N optimizer steps; default 25.")
     parser.add_argument("--no-resume", action="store_true")
     args = parser.parse_args()
-    if args.steps < 1 or args.save_every < 1:
-        raise ValueError("--steps and --save-every must be positive")
+    if args.steps < 1 or args.save_every < 1 or args.log_every < 1:
+        raise ValueError("--steps, --save-every and --log-every must be positive")
 
     rank, local_rank, world_size, device = distributed_init()
     signal.signal(signal.SIGINT, request_stop)
@@ -342,13 +345,23 @@ def main():
                 scaler.update()
 
                 last_step = step + 1
-                if last_step % 10 == 0 or last_step == start_step + 1:
+                if last_step % args.log_every == 0 or last_step == start_step + 1 or last_step == args.steps:
                     mean_loss = loss.detach().clone()
                     dist.all_reduce(mean_loss, op=dist.ReduceOp.SUM)
                     mean_loss /= world_size
-                    log(rank, f"step={last_step}/{args.steps} loss={mean_loss.item():.5f} "
-                              f"elapsed={time.time() - started:.1f}s "
-                              f"max_gpu_mem={torch.cuda.max_memory_allocated(device)/1024**3:.2f}GiB")
+                    elapsed = max(time.time() - started, 1e-9)
+                    completed_this_run = last_step - start_step
+                    steps_per_sec = completed_this_run / elapsed
+                    remaining = max(args.steps - last_step, 0)
+                    eta_seconds = remaining / max(steps_per_sec, 1e-9)
+                    percent = 100.0 * last_step / args.steps
+                    eta_text = time.strftime("%H:%M:%S", time.gmtime(eta_seconds))
+                    log(rank, f"Step {last_step:,}/{args.steps:,} | {percent:6.2f}% | "
+                              f"Loss: {mean_loss.item():.5f} | "
+                              f"{steps_per_sec:.2f} step/s | "
+                              f"Elapsed: {time.strftime('%H:%M:%S', time.gmtime(elapsed))} | "
+                              f"ETA: {eta_text} | "
+                              f"GPU peak: {torch.cuda.max_memory_allocated(device)/1024**3:.2f} GiB")
 
                 if last_step % args.save_every == 0:
                     save_checkpoint(fsdp_model, optimizer, scaler, last_step, cfg, rank)

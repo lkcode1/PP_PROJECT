@@ -65,13 +65,25 @@ def distributed_init():
 
 
 def sharded_batches(path, batch_size, context, device, rank, world_size, seed):
-    """Each rank reads a deterministic, disjoint portion of the JSONL records."""
+    """Stream deterministic, disjoint records to each rank without repeating a batch."""
     rng = random.Random(seed + rank * 100003)
-    while True:
-        rows = []
-        with gzip.open(path, "rt", encoding="utf-8", errors="replace") as stream:
-            for line_no, line in enumerate(stream):
-                if line_no % world_size != rank:
+    line_no = 0
+    valid_seen_in_cycle = 0
+    with gzip.open(path, "rt", encoding="utf-8", errors="replace") as stream:
+        while True:
+            rows = []
+            while len(rows) < batch_size:
+                line = stream.readline()
+                if not line:
+                    if valid_seen_in_cycle == 0:
+                        raise RuntimeError(f"Rank {rank} found no valid rows in {path}.")
+                    stream.seek(0)
+                    line_no = 0
+                    valid_seen_in_cycle = 0
+                    continue
+                current_line = line_no
+                line_no += 1
+                if current_line % world_size != rank:
                     continue
                 try:
                     ids = pp.record_to_bytes(json.loads(line))
@@ -81,23 +93,19 @@ def sharded_batches(path, batch_size, context, device, rank, world_size, seed):
                         start = rng.randrange(0, len(ids) - context)
                         ids = ids[start:start + context + 1]
                     rows.append(ids)
-                    if len(rows) >= batch_size:
-                        break
+                    valid_seen_in_cycle += 1
                 except Exception:
                     continue
-        if not rows:
-            raise RuntimeError(f"Rank {rank} found no valid rows in {path}.")
-        x = torch.full((len(rows), context), pp.SPECIAL["PAD"],
-                       dtype=torch.long, device=device)
-        y = torch.full((len(rows), context), -100,
-                       dtype=torch.long, device=device)
-        for i, ids in enumerate(rows):
-            n = min(len(ids) - 1, context)
-            if n:
-                x[i, :n] = torch.tensor(ids[:n], dtype=torch.long, device=device)
-                y[i, :n] = torch.tensor(ids[1:n + 1], dtype=torch.long, device=device)
-        yield x, y
-
+            x = torch.full((len(rows), context), pp.SPECIAL["PAD"],
+                           dtype=torch.long, device=device)
+            y = torch.full((len(rows), context), -100,
+                           dtype=torch.long, device=device)
+            for i, ids in enumerate(rows):
+                n = min(len(ids) - 1, context)
+                if n:
+                    x[i, :n] = torch.tensor(ids[:n], dtype=torch.long, device=device)
+                    y[i, :n] = torch.tensor(ids[1:n + 1], dtype=torch.long, device=device)
+            yield x, y
 
 def save_checkpoint(model, optimizer, scaler, step, cfg, rank):
     """Collect full model/optimizer state and atomically save it on rank 0."""

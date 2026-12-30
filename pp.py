@@ -622,21 +622,22 @@ def audit_and_clean():
     quality_gate = {
         "passed": (
             category_total >= 1000
-            and domains_meeting_threshold >= 6
+            and domains_meeting_threshold == len(required_domains)
             and repeated_answer_ratio <= 0.10
         ),
         "minimum_total_records": 1000,
         "minimum_records_per_domain": domain_minimum,
-        "minimum_domains_meeting_threshold": 6,
+        "minimum_domains_meeting_threshold": len(required_domains),
         "largest_category_share": round(largest_category_share, 6),
         "largest_category_share_is_warning_only": True,
+        "required_domain_count": len(required_domains),
         "domains_meeting_threshold": domains_meeting_threshold,
         "sampled_answer_records": sampled_answer_records,
         "repeated_answer_records_in_sample": repeated_answer_records,
         "repeated_answer_ratio_in_sample": round(repeated_answer_ratio, 6),
         "maximum_repeated_answer_ratio": 0.10,
         "small_or_missing_domains": small_domains,
-        "scope": "Structural coverage and repetition gate only; it does not prove factual correctness. Domain imbalance is reported but does not delete or reject otherwise valid records."
+        "scope": "Structural coverage and repetition gate only; all ten required domains must each have at least 100 accepted records. It does not prove factual correctness. Category share is reported as a warning and does not delete otherwise valid records."
     }
 
     report = {

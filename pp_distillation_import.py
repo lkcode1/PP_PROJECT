@@ -156,17 +156,39 @@ def make_record(row: dict[str, Any], source_hint: str | None = None) -> tuple[di
     }
     return record, None
 
+def _list_jsonl_files():
+    """List the actual JSONL shards under data/; this repo has no root-level dataset config."""
+    try:
+        from huggingface_hub import HfApi
+    except ImportError as exc:
+        raise RuntimeError("Install requirements.txt; huggingface_hub is required.") from exc
+    paths = HfApi().list_repo_files(repo_id=REPO, repo_type="dataset")
+    selected = []
+    for path in paths:
+        lower = path.lower()
+        if not lower.startswith("data/") or not lower.endswith((".jsonl", ".ndjson")):
+            continue
+        if "/archives/" in lower or BANNED_LINEAGE.search(lower):
+            continue
+        selected.append(path)
+    return sorted(selected)
+
 def _stream_default():
     try:
         from datasets import load_dataset
     except ImportError as exc:
         raise RuntimeError("Install requirements.txt; the datasets package is required.") from exc
-    return load_dataset(REPO, split="train", streaming=True)
+    paths = _list_jsonl_files()
+    if not paths:
+        raise RuntimeError("No eligible JSONL/NDJSON shards found under data/.")
+    urls = [f"https://huggingface.co/datasets/{REPO}/resolve/main/{p}" for p in paths]
+    print(f"[PP HF] Found {len(urls)} JSONL/NDJSON shards under data/.", flush=True)
+    return load_dataset("json", data_files={"train": urls}, split="train", streaming=True)
 
 def _stream_json_files(paths: list[str]):
     from datasets import load_dataset
     urls = [f"https://huggingface.co/datasets/{REPO}/resolve/main/{p}" for p in paths]
-    return load_dataset("json", data_files=urls, split="train", streaming=True)
+    return load_dataset("json", data_files={"train": urls}, split="train", streaming=True)
 
 def _precinct_pair(row: dict[str, Any]) -> dict[str, Any]:
     report = str(row.get("report_text") or "").strip()
@@ -194,18 +216,13 @@ def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bo
     extra_counts = Counter()
     try:
         with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as dst:
-            streams: list[tuple[str, Iterable[dict[str, Any]]]] = [("dataset_viewer", _stream_default())]
-            if include_extra_cyber:
-                streams.append(("heimdall_extra", _stream_json_files(EXTRA_CYBER_JSONL[:2])))
-                streams.append(("precinct6_attack_reports", _stream_json_files(EXTRA_CYBER_JSONL[2:])))
+            streams: list[tuple[str, Iterable[dict[str, Any]]]] = [("all_data_jsonl", _stream_default())]
             for stream_name, stream in streams:
                 for row in stream:
                     total += 1
                     if not isinstance(row, dict):
                         rejected["not_object"] += 1
                         continue
-                    if stream_name == "precinct6_attack_reports":
-                        row = _precinct_pair(row)
                     record, reason = make_record(row, source_hint=stream_name)
                     if reason:
                         rejected[reason] += 1
@@ -231,6 +248,7 @@ def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bo
         "collection_license": "MIT (as declared by collection card)",
         "upstream_license_policy": "Each source_dataset retains its own license; individual upstream licenses have not yet been independently verified. The record field is explicitly marked unverified.",
         "dataset_viewer_rows_declared": 16_748_976,
+        "import_method": "HfApi.list_repo_files plus streaming JSON over all eligible data/*.jsonl and *.ndjson shards",
         "limit": limit,
         "partial_import": bool(limit and accepted >= limit),
         "input_records_scanned": total,
@@ -239,7 +257,7 @@ def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bo
         "source_counts": dict(source_counts),
         "category_counts": dict(category_counts),
         "extra_cyber_stream_counts": dict(extra_counts),
-        "extra_cyber_sources_attempted": ["heimdall_v1_1", "precinct6_cybersecurity"],
+        "cybersecurity_policy": "All eligible JSONL/NDJSON shards under data/cybersecurity are included by recursive shard discovery.",
         "prohibited_lineage_filter": "Rows whose source or source_dataset contains Qwen, Llama, llama.cpp, or GGUF are excluded. This relies on declared provenance and cannot detect undisclosed lineage.",
         "archives_policy": "The 7,090 compressed repository archives are intentionally not imported into SFT JSONL; they are raw code repositories and need a separate code-pretraining extraction pipeline.",
         "output": str(output.relative_to(ROOT)) if output.is_relative_to(ROOT) else str(output),

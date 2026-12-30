@@ -2,3 +2,4 @@
 safetensors>=0.4.3
 # Public dataset streaming/import support
 datasets>=3.3.2,<5
+requests>=2.31.0,<3

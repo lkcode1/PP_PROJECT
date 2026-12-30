@@ -10,6 +10,7 @@ on:
       - "pp_dataset_sources.py"
       - "pp_distillation_import.py"
       - "test_pp_distillation_import.py"
+      - "test_pp_model_variants.py"
       - "test_pp_dataset.py"
       - "test_pp_dataset_sources.py"
       - "data/contributions/**"

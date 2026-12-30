@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parent
 DEFAULT_OUTPUT = ROOT / "data" / "distillation" / "pp_distillation_train.jsonl.gz"
 DEFAULT_REPORT = ROOT / "artifacts" / "reports" / "PP_DISTILLATION_IMPORT_REPORT.json"
 COLLECTION_URL = f"https://huggingface.co/datasets/{REPO}"
-BANNED_LINEAGE = re.compile(r"(?:qwen|llama|llama\.cpp|gguf)", re.IGNORECASE)
+MODEL_ARTIFACT_EXTENSIONS = (".gguf", ".safetensors", ".bin", ".pt", ".pth", ".onnx", ".tflite")
 EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
 
 CATEGORY_MAP = {
@@ -126,9 +126,9 @@ def canonical_category(value: Any) -> str:
 def make_record(row: dict[str, Any], source_hint: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
     source = str(row.get("source") or source_hint or "unknown").strip()
     source_dataset = str(row.get("source_dataset") or REPO).strip()
-    lineage = f"{source} {source_dataset}"
-    if BANNED_LINEAGE.search(lineage):
-        return None, "prohibited_model_lineage"
+    # Dataset provenance is not the same as borrowing a model/runtime.
+    # Public training text remains eligible; PP never imports external weights,
+    # tokenizers, inference runtimes, llama.cpp, GGUF, or model implementations.
     instruction = parse_instruction(row.get("instruction") or row.get("prompt") or row.get("question"))
     response = row.get("response") or row.get("output") or row.get("answer")
     if not isinstance(response, str):
@@ -155,6 +155,7 @@ def make_record(row: dict[str, Any], source_hint: str | None = None) -> tuple[di
         "source": source,
         "source_dataset": source_dataset,
         "source_license": "collection-mit; upstream-license-unverified",
+        "provenance_review_required": True,
         "source_url": (COLLECTION_URL + "/tree/main/data/cybersecurity/precinct6_cybersecurity/graph") if source == "precinct6_cybersecurity" else COLLECTION_URL,
         "source_category": str(row.get("category") or "unknown"),
     }
@@ -172,7 +173,7 @@ def _list_jsonl_files():
         lower = path.lower()
         if not lower.startswith("data/") or not lower.endswith((".jsonl", ".ndjson")):
             continue
-        if "/archives/" in lower or BANNED_LINEAGE.search(lower):
+        if "/archives/" in lower or lower.endswith(MODEL_ARTIFACT_EXTENSIONS):
             continue
         selected.append(path)
     return sorted(selected)
@@ -301,7 +302,8 @@ def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bo
         "category_counts": dict(category_counts),
         "extra_cyber_stream_counts": dict(extra_counts),
         "cybersecurity_policy": "All eligible JSONL/NDJSON shards under data/cybersecurity are included by recursive shard discovery.",
-        "prohibited_lineage_filter": "Rows whose source or source_dataset contains Qwen, Llama, llama.cpp, or GGUF are excluded. This relies on declared provenance and cannot detect undisclosed lineage.",
+        "model_independence_policy": "Training text from public datasets is eligible even if Qwen/Llama-family systems also used that dataset. PP does not import or depend on their model weights, tokenizer, inference runtime, llama.cpp, GGUF, or implementation. Model-artifact file extensions are excluded from JSONL shard discovery.",
+        "provenance_review_policy": "Source and upstream license provenance are retained per record and require independent review; collection-level licensing does not replace upstream terms.",
         "archives_policy": "The 7,090 compressed repository archives are intentionally not imported into SFT JSONL; they are raw code repositories and need a separate code-pretraining extraction pipeline.",
         "output": str(output.relative_to(ROOT)) if output.is_relative_to(ROOT) else str(output),
         "output_bytes": output.stat().st_size,

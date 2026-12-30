@@ -318,11 +318,21 @@ def extract_pair(obj):
 
     category = obj.get("category", obj.get("domain", obj.get("topic", "general")))
     category = normalize_category(category, prompt)
-    return {
+    record = {
         "instruction": prompt.strip(),
         "output": answer.strip(),
         "category": category,
     }
+
+    # Preserve source attribution and review metadata through the audit split.
+    for key in (
+        "source", "source_dataset", "source_license", "source_url",
+        "source_category", "language", "provider", "synthetic", "generator",
+    ):
+        if key in obj:
+            record[key] = obj[key]
+
+    return record
 
 
 # ============================================================

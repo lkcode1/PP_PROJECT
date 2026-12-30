@@ -2,17 +2,17 @@ import unittest
 from pp_distillation_import import canonical_category, make_record, parse_instruction, _iter_jsonl_shard
 
 class DistillationImportTests(unittest.TestCase):
-    def test_qwen_lineage_is_excluded(self):
+    def test_qwen_named_source_text_is_allowed(self):
         row = {"source":"qwen_generated", "source_dataset":"org/data", "instruction":"Explain a useful concept clearly", "response":"A sufficiently long answer for this test.", "category":"coding"}
         record, reason = make_record(row)
-        self.assertIsNone(record)
-        self.assertEqual(reason, "prohibited_model_lineage")
+        self.assertIsNotNone(record)
+        self.assertIsNone(reason)
 
-    def test_llama_lineage_is_excluded(self):
+    def test_llama_named_dataset_text_is_allowed(self):
         row = {"source":"source", "source_dataset":"org/llama_traces", "instruction":"Explain a useful concept clearly", "response":"A sufficiently long answer for this test.", "category":"coding"}
         record, reason = make_record(row)
-        self.assertIsNone(record)
-        self.assertEqual(reason, "prohibited_model_lineage")
+        self.assertIsNotNone(record)
+        self.assertIsNone(reason)
 
     def test_category_mapping(self):
         self.assertEqual(canonical_category("coding"), "programming")
@@ -34,6 +34,7 @@ class DistillationImportTests(unittest.TestCase):
         self.assertEqual(record["source_category"], "distilled")
         self.assertEqual(record["category"], "reasoning")
         self.assertEqual(record["source_license"], "collection-mit; upstream-license-unverified")
+        self.assertTrue(record["provenance_review_required"])
 
 
     def test_large_shard_reader_parses_jsonl_incrementally(self):

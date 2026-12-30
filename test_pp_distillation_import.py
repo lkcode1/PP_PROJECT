@@ -1,5 +1,5 @@
 import unittest
-from pp_distillation_import import canonical_category, make_record, parse_instruction
+from pp_distillation_import import canonical_category, make_record, parse_instruction, _iter_jsonl_shard
 
 class DistillationImportTests(unittest.TestCase):
     def test_qwen_lineage_is_excluded(self):
@@ -34,6 +34,24 @@ class DistillationImportTests(unittest.TestCase):
         self.assertEqual(record["source_category"], "distilled")
         self.assertEqual(record["category"], "reasoning")
         self.assertEqual(record["source_license"], "collection-mit; upstream-license-unverified")
+
+
+    def test_large_shard_reader_parses_jsonl_incrementally(self):
+        class FakeResponse:
+            def __enter__(self): return self
+            def __exit__(self, *args): return False
+            def raise_for_status(self): pass
+            def iter_lines(self, **kwargs):
+                yield b'{"instruction":"Explain a useful concept","response":"A long enough response for testing.","category":"coding"}'
+                yield b'not-json'
+                yield b'{"instruction":"Second useful question","response":"Another long enough response.","category":"science"}'
+        class FakeSession:
+            def get(self, *args, **kwargs): return FakeResponse()
+        rows = list(_iter_jsonl_shard(FakeSession(), "data/test/shard-00000.jsonl"))
+        self.assertEqual(len(rows), 3)
+        self.assertIn("instruction", rows[0])
+        self.assertEqual(rows[1]["_pp_import_error"], "invalid_json")
+        self.assertIn("instruction", rows[2])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

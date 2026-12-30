@@ -7,7 +7,9 @@ on:
       - "pp.py"
       - "pp_synthetic.py"
       - "pp_dataset.py"
+      - "pp_dataset_sources.py"
       - "test_pp_dataset.py"
+      - "test_pp_dataset_sources.py"
       - "data/contributions/**"
       - "test_pp_data_quality.py"
       - "requirements.txt"
@@ -64,8 +66,8 @@ jobs:
 
       - name: Compile and verify PP tier parameter targets
         run: |
-          python -m py_compile pp.py pp_synthetic.py pp_dataset.py
-          python -m unittest -v test_pp_data_quality.py test_pp_dataset.py
+          python -m py_compile pp.py pp_synthetic.py pp_dataset.py pp_dataset_sources.py
+          python -m unittest -v test_pp_data_quality.py test_pp_dataset.py test_pp_dataset_sources.py
           python - <<'PY'
           import pp
           results = pp.validate_tier_configs()
@@ -215,16 +217,28 @@ jobs:
               raise SystemExit("Synthetic domain coverage check failed.")
           PY
 
+      - name: Install project dependencies
+        run: |
+          PIP_NO_CACHE_DIR=1 python -m pip install --upgrade pip
+          PIP_NO_CACHE_DIR=1 python -m pip install -r requirements.txt
+
+      - name: Import selected public training datasets
+        env:
+          HF_HUB_DISABLE_TELEMETRY: "1"
+          HF_DATASETS_TRUST_REMOTE_CODE: "false"
+        run: |
+          python -u pp_dataset_sources.py
+          test -s data/contributions/public_aya.jsonl.gz
+          test -s data/contributions/public_oasst1.jsonl.gz
+          test -s data/contributions/public_gsm8k.jsonl.gz
+          test -s data/contributions/public_codesearchnet_python.jsonl.gz
+          test -s data/contributions/PUBLIC_DATASET_IMPORT_REPORT.json
+
       - name: Validate and merge AI contribution datasets
         run: |
           python -u pp_dataset.py
           test -s artifacts/contributions/pp_contributions_merged.jsonl.gz
           test -s artifacts/contributions/PP_CONTRIBUTION_REPORT.json
-
-      - name: Install project dependencies
-        run: |
-          PIP_NO_CACHE_DIR=1 python -m pip install --upgrade pip
-          PIP_NO_CACHE_DIR=1 python -m pip install -r requirements.txt
 
       - name: Run data audit
         if: ${{ github.event_name == 'push' || inputs.mode == 'audit' || inputs.mode == 'train' || inputs.mode == 'all' }}

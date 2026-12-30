@@ -1,0 +1,33 @@
+import json
+import unittest
+from pathlib import Path
+
+import pp
+
+
+class PPModelVariantTests(unittest.TestCase):
+    def test_base_dataset_discovery_excludes_guardrail_data(self):
+        safety_file = Path("data/safety/guardrail_seed.jsonl").resolve()
+        self.assertTrue(safety_file.is_file())
+        discovered = {p.resolve() for p in pp.discover_datasets()}
+        self.assertNotIn(safety_file, discovered)
+
+    def test_guardrail_seed_schema_and_labels(self):
+        path = Path("data/safety/guardrail_seed.jsonl")
+        labels = set()
+        count = 0
+        with path.open("r", encoding="utf-8") as handle:
+            for line_number, line in enumerate(handle, 1):
+                row = json.loads(line)
+                self.assertTrue(row.get("instruction"), f"line {line_number}")
+                self.assertTrue(row.get("output"), f"line {line_number}")
+                self.assertEqual(row.get("source"), "pp_guardrail_seed_v1")
+                self.assertIn(row.get("label"), {"allow", "refuse"})
+                labels.add(row["label"])
+                count += 1
+        self.assertGreaterEqual(count, 10)
+        self.assertEqual(labels, {"allow", "refuse"})
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

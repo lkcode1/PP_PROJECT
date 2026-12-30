@@ -1,0 +1,267 @@
+#!/usr/bin/env python3
+"""Stream the Open Distillation Codex into PP-ready JSONL without importing model weights."""
+from __future__ import annotations
+
+import argparse
+import ast
+import gzip
+import json
+import re
+from collections import Counter
+from pathlib import Path
+from typing import Any, Iterable
+
+REPO = "Manusagents/GPT-5.5-Gemini-3.1-Pro-Grok-4-Claude-Fable-5-Mythos-5-Qwen-3.7-Max-and-more-Distillation-Dataset"
+ROOT = Path(__file__).resolve().parent
+DEFAULT_OUTPUT = ROOT / "data" / "distillation" / "pp_distillation_train.jsonl.gz"
+DEFAULT_REPORT = ROOT / "artifacts" / "reports" / "PP_DISTILLATION_IMPORT_REPORT.json"
+COLLECTION_URL = f"https://huggingface.co/datasets/{REPO}"
+BANNED_LINEAGE = re.compile(r"(?:qwen|llama|llama\.cpp|gguf)", re.IGNORECASE)
+EMAIL = re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b")
+
+CATEGORY_MAP = {
+    "coding": "programming",
+    "programming": "programming",
+    "cybersecurity": "cybersecurity",
+    "security": "cybersecurity",
+    "infosec": "cybersecurity",
+    "science": "science",
+    "applied": "science",
+    "distilled": "reasoning",
+    "humanities": "reasoning",
+    "instruction": "conversation",
+    "index": "science",
+    "math": "math",
+}
+
+# The viewer's default config omits Heimdall's two normalized JSONL shards.
+# Precinct6's attack_reports file contains structured incident metadata plus
+# a deterministic report_text field, so it can be converted to a supervised pair.
+EXTRA_CYBER_JSONL = [
+    "data/cybersecurity/heimdall_v1_1/shard-00000.jsonl",
+    "data/cybersecurity/heimdall_v1_1/shard-00001.jsonl",
+    "data/cybersecurity/precinct6_cybersecurity/graph/attack_reports.jsonl",
+]
+
+def _unescape_visible_newlines(value: str) -> str:
+    # Several source shards store escaped newlines inside JSON string fields.
+    if value.count(r"\n") >= 3:
+        value = value.replace(r"\r\n", "\n").replace(r"\n", "\n").replace(r"\t", "\t")
+    return value.strip()
+
+def parse_instruction(value: Any) -> str:
+    if not isinstance(value, str):
+        return ""
+    raw = _unescape_visible_newlines(value)
+    if not raw.startswith(("{", "[")):
+        return raw
+    parsed = None
+    try:
+        parsed = json.loads(raw)
+    except Exception:
+        try:
+            parsed = ast.literal_eval(raw)
+        except Exception:
+            return raw
+    if isinstance(parsed, dict) and isinstance(parsed.get("messages"), list):
+        system_parts, user_parts = [], []
+        for message in parsed["messages"]:
+            if not isinstance(message, dict):
+                continue
+            role = str(message.get("role", "")).lower()
+            content = message.get("content", "")
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if role == "system":
+                system_parts.append(content.strip())
+            elif role in ("user", "human"):
+                user_parts.append(content.strip())
+        if user_parts:
+            chunks = []
+            if system_parts:
+                chunks.append("System instructions:\n" + "\n\n".join(system_parts))
+            chunks.append("User request:\n" + "\n\n".join(user_parts))
+            return "\n\n".join(chunks)
+    return raw
+
+def detect_language(text: str) -> str:
+    if re.search(r"[\uac00-\ud7af]", text):
+        return "ko"
+    if re.search(r"[\u3040-\u30ff]", text):
+        return "ja"
+    if re.search(r"[\u4e00-\u9fff]", text):
+        return "zh"
+    if re.search(r"[\u0600-\u06ff]", text):
+        return "ar"
+    if re.search(r"[\u0900-\u097f]", text):
+        return "hi"
+    if re.search(r"[\u0400-\u04ff]", text):
+        return "ru"
+    return "en"
+
+def canonical_category(value: Any) -> str:
+    raw = str(value or "general").strip().lower().replace("-", "_").replace(" ", "_")
+    if raw in CATEGORY_MAP:
+        return CATEGORY_MAP[raw]
+    if "cyber" in raw or "security" in raw:
+        return "cybersecurity"
+    if "code" in raw or "program" in raw:
+        return "programming"
+    if "math" in raw:
+        return "math"
+    if "science" in raw or "physics" in raw or "biology" in raw:
+        return "science"
+    if "reason" in raw or "logic" in raw:
+        return "reasoning"
+    if "writing" in raw:
+        return "writing"
+    if "plan" in raw:
+        return "planning"
+    return "reasoning"
+
+def make_record(row: dict[str, Any], source_hint: str | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    source = str(row.get("source") or source_hint or "unknown").strip()
+    source_dataset = str(row.get("source_dataset") or REPO).strip()
+    lineage = f"{source} {source_dataset}"
+    if BANNED_LINEAGE.search(lineage):
+        return None, "prohibited_model_lineage"
+    instruction = parse_instruction(row.get("instruction") or row.get("prompt") or row.get("question"))
+    response = row.get("response") or row.get("output") or row.get("answer")
+    if not isinstance(response, str):
+        return None, "missing_response"
+    response = _unescape_visible_newlines(response)
+    if len(instruction) < 8:
+        return None, "instruction_too_short"
+    if len(response) < 12:
+        return None, "response_too_short"
+    if len(instruction) + len(response) > 100_000:
+        return None, "record_too_long"
+    if EMAIL.search(instruction) or EMAIL.search(response):
+        return None, "obvious_email_pii"
+    category = canonical_category(row.get("category") or "reasoning")
+    language = detect_language(instruction + "\n" + response)
+    record = {
+        "instruction": instruction,
+        "output": response,
+        "category": category,
+        "language": language,
+        "provider": "other",
+        "synthetic": False,
+        "generator": "PP-HF-DISTILLATION-IMPORT-1.0",
+        "source": source,
+        "source_dataset": source_dataset,
+        "source_license": "collection-mit; upstream-license-unverified",
+        "source_url": COLLECTION_URL,
+        "source_category": str(row.get("category") or "unknown"),
+    }
+    return record, None
+
+def _stream_default():
+    try:
+        from datasets import load_dataset
+    except ImportError as exc:
+        raise RuntimeError("Install requirements.txt; the datasets package is required.") from exc
+    return load_dataset(REPO, split="train", streaming=True)
+
+def _stream_json_files(paths: list[str]):
+    from datasets import load_dataset
+    urls = [f"https://huggingface.co/datasets/{REPO}/resolve/main/{p}" for p in paths]
+    return load_dataset("json", data_files=urls, split="train", streaming=True)
+
+def _precinct_pair(row: dict[str, Any]) -> dict[str, Any]:
+    report = str(row.get("report_text") or "").strip()
+    metadata = {k: v for k, v in row.items() if k != "report_text"}
+    return {
+        "source": "precinct6_cybersecurity",
+        "source_dataset": f"{REPO}#data/cybersecurity/precinct6_cybersecurity/graph/attack_reports.jsonl",
+        "category": "cybersecurity",
+        "instruction": (
+            "Create a defensive incident-response summary from the following structured "
+            "security incident metadata. Identify only the reported evidence, detection "
+            "context, MITRE ATT&CK mappings, and disposition; distinguish recorded facts "
+            "from inference.\n\nStructured incident metadata:\n"
+            + json.dumps(metadata, ensure_ascii=False, separators=(",", ":"))
+        ),
+        "response": report,
+    }
+
+def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bool = True) -> dict[str, Any]:
+    output.parent.mkdir(parents=True, exist_ok=True)
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = output.with_suffix(output.suffix + ".tmp")
+    source_counts, category_counts, rejected = Counter(), Counter(), Counter()
+    total = accepted = 0
+    extra_counts = Counter()
+    try:
+        with gzip.open(tmp, "wt", encoding="utf-8", compresslevel=6) as dst:
+            streams: list[tuple[str, Iterable[dict[str, Any]]]] = [("dataset_viewer", _stream_default())]
+            if include_extra_cyber:
+                streams.append(("heimdall_extra", _stream_json_files(EXTRA_CYBER_JSONL[:2])))
+                streams.append(("precinct6_attack_reports", _stream_json_files(EXTRA_CYBER_JSONL[2:])))
+            for stream_name, stream in streams:
+                for row in stream:
+                    total += 1
+                    if not isinstance(row, dict):
+                        rejected["not_object"] += 1
+                        continue
+                    if stream_name == "precinct6_attack_reports":
+                        row = _precinct_pair(row)
+                    record, reason = make_record(row, source_hint=stream_name)
+                    if reason:
+                        rejected[reason] += 1
+                        continue
+                    dst.write(json.dumps(record, ensure_ascii=False, separators=(",", ":")) + "\n")
+                    accepted += 1
+                    source_counts[record["source"]] += 1
+                    category_counts[record["category"]] += 1
+                    if stream_name != "dataset_viewer":
+                        extra_counts[stream_name] += 1
+                    if limit and accepted >= limit:
+                        break
+                if limit and accepted >= limit:
+                    break
+        tmp.replace(output)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
+
+    report = {
+        "schema_version": "PP-HF-DISTILLATION-IMPORT-1.0",
+        "collection": REPO,
+        "collection_license": "MIT (as declared by collection card)",
+        "upstream_license_policy": "Each source_dataset retains its own license; individual upstream licenses have not yet been independently verified. The record field is explicitly marked unverified.",
+        "dataset_viewer_rows_declared": 16_748_976,
+        "input_records_scanned": total,
+        "accepted_records": accepted,
+        "rejected_counts": dict(rejected),
+        "source_counts": dict(source_counts),
+        "category_counts": dict(category_counts),
+        "extra_cyber_stream_counts": dict(extra_counts),
+        "extra_cyber_sources_attempted": ["heimdall_v1_1", "precinct6_cybersecurity"],
+        "prohibited_lineage_filter": "Rows whose source or source_dataset contains Qwen, Llama, llama.cpp, or GGUF are excluded. This relies on declared provenance and cannot detect undisclosed lineage.",
+        "archives_policy": "The 7,090 compressed repository archives are intentionally not imported into SFT JSONL; they are raw code repositories and need a separate code-pretraining extraction pipeline.",
+        "output": str(output.relative_to(ROOT)) if output.is_relative_to(ROOT) else str(output),
+        "output_bytes": output.stat().st_size,
+        "limitations": [
+            "Distilled responses are model-generated and are not verified ground truth.",
+            "Structural normalization and exact deduplication do not prove factual correctness.",
+            "Cybersecurity samples are retained for later domain-specific quality and safety evaluation.",
+            "Collection-level MIT does not replace upstream dataset licenses.",
+        ],
+    }
+    report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, ensure_ascii=False, indent=2), flush=True)
+    return report
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
+    parser.add_argument("--report", type=Path, default=DEFAULT_REPORT)
+    parser.add_argument("--limit", type=int, default=0, help="Optional smoke-test cap; 0 streams the complete dataset.")
+    parser.add_argument("--skip-extra-cyber", action="store_true", help="Do not add the two cybersecurity sources omitted by the Dataset Viewer config.")
+    args = parser.parse_args()
+    run(args.output, args.report, args.limit, not args.skip_extra_cyber)
+    return 0
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -12,7 +12,7 @@ SOURCES = {
 }
 ROOT=Path(__file__).resolve().parent
 OUT=ROOT/"data"/"contributions"
-PII_PATTERNS=[re.compile(r"(?i)\\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\\.[A-Z]{2,}\\b"),re.compile(r"(?<!\\w)(?:\\+?\\d[\\d .()/-]{8,}\\d)(?!\\w)")]
+PII_PATTERNS=[re.compile(r"(?i)\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b"),re.compile(r"(?<!\w)(?:\+?\d[\d .()/-]{8,}\d)(?!\w)")]
 
 def contains_obvious_pii(text):
     return any(p.search(text) for p in PII_PATTERNS)
@@ -44,7 +44,7 @@ def import_aya(dst, limit=None):
     for row in load_stream(SOURCES["aya"]):
         r=make_record(row.get("inputs"),row.get("targets"),"multilingual",row.get("language_code") or "und","aya")
         if r:
-            dst.write(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\\n"); count+=1
+            dst.write(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\n"); count+=1
         if limit and count>=limit: break
     return count
 
@@ -64,7 +64,7 @@ def import_oasst1(dst, limit=None):
         if not parent: continue
         r=make_record(parent[0],row.get("text"),"conversation",row.get("lang") or parent[1],"oasst1")
         if r:
-            dst.write(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\\n"); count+=1
+            dst.write(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\n"); count+=1
         if limit and count>=limit: break
     return count
 
@@ -73,7 +73,7 @@ def import_gsm8k(dst, limit=None):
     for row in load_stream(SOURCES["gsm8k"]):
         r=make_record(row.get("question"),row.get("answer"),"math","en","gsm8k")
         if r:
-            dst.write(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\\n"); count+=1
+            dst.write(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\n"); count+=1
         if limit and count>=limit: break
     return count
 
@@ -82,7 +82,7 @@ def import_codesearchnet(dst, limit=None):
     for row in load_stream(SOURCES["codesearchnet_python"]):
         r=make_record(row.get("INSTRUCTION"),row.get("RESPONSE"),"programming","en","codesearchnet_python")
         if r:
-            dst.write(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\\n"); count+=1
+            dst.write(json.dumps(r,ensure_ascii=False,separators=(",",":"))+"\n"); count+=1
         if limit and count>=limit: break
     return count
 
@@ -112,6 +112,6 @@ def main():
             tmp.unlink(missing_ok=True)
             raise
     report_path=a.output_dir/"PUBLIC_DATASET_IMPORT_REPORT.json"
-    report_path.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\\n",encoding="utf-8")
+    report_path.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(report,ensure_ascii=False,indent=2))
 if __name__=="__main__": main()

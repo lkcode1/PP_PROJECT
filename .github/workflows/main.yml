@@ -6,6 +6,9 @@ on:
     paths:
       - "pp.py"
       - "pp_synthetic.py"
+      - "pp_dataset.py"
+      - "test_pp_dataset.py"
+      - "data/contributions/**"
       - "test_pp_data_quality.py"
       - "requirements.txt"
       - ".github/workflows/main.yml"
@@ -61,8 +64,8 @@ jobs:
 
       - name: Compile and verify PP tier parameter targets
         run: |
-          python -m py_compile pp.py pp_synthetic.py
-          python -m unittest -v test_pp_data_quality.py
+          python -m py_compile pp.py pp_synthetic.py pp_dataset.py
+          python -m unittest -v test_pp_data_quality.py test_pp_dataset.py
           python - <<'PY'
           import pp
           results = pp.validate_tier_configs()
@@ -211,6 +214,12 @@ jobs:
           if len(counts) != 10 or min(counts.values()) != 5000 or max(counts.values()) != 5000:
               raise SystemExit("Synthetic domain coverage check failed.")
           PY
+
+      - name: Validate and merge AI contribution datasets
+        run: |
+          python -u pp_dataset.py
+          test -s artifacts/contributions/pp_contributions_merged.jsonl.gz
+          test -s artifacts/contributions/PP_CONTRIBUTION_REPORT.json
 
       - name: Install project dependencies
         run: |

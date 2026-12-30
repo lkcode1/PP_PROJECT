@@ -11,6 +11,10 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Iterable
 
+import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util.retry import Retry
+
 REPO = "Manusagents/GPT-5.5-Gemini-3.1-Pro-Grok-4-Claude-Fable-5-Mythos-5-Qwen-3.7-Max-and-more-Distillation-Dataset"
 ROOT = Path(__file__).resolve().parent
 DEFAULT_OUTPUT = ROOT / "data" / "distillation" / "pp_distillation_train.jsonl.gz"
@@ -173,22 +177,58 @@ def _list_jsonl_files():
         selected.append(path)
     return sorted(selected)
 
+def _iter_jsonl_shard(session: requests.Session, path: str):
+    """Read one HF JSONL shard incrementally; never buffer a complete shard in Arrow/pandas."""
+    url = f"https://huggingface.co/datasets/{REPO}/resolve/main/{path}"
+    with session.get(url, stream=True, timeout=(30, 180), headers={"Accept-Encoding": "identity"}) as response:
+        response.raise_for_status()
+        for line_number, raw_line in enumerate(response.iter_lines(chunk_size=1024 * 1024, decode_unicode=False), 1):
+            if not raw_line:
+                continue
+            try:
+                line = raw_line.decode("utf-8-sig")
+                row = json.loads(line)
+                if isinstance(row, dict):
+                    yield row
+                else:
+                    yield {"_pp_import_error": "not_object", "_pp_line": line_number}
+            except (UnicodeDecodeError, json.JSONDecodeError):
+                yield {"_pp_import_error": "invalid_json", "_pp_line": line_number}
+
+
 def _stream_default():
-    try:
-        from datasets import load_dataset
-    except ImportError as exc:
-        raise RuntimeError("Install requirements.txt; the datasets package is required.") from exc
     paths = _list_jsonl_files()
     if not paths:
         raise RuntimeError("No eligible JSONL/NDJSON shards found under data/.")
-    urls = [f"https://huggingface.co/datasets/{REPO}/resolve/main/{p}" for p in paths]
-    print(f"[PP HF] Found {len(urls)} JSONL/NDJSON shards under data/.", flush=True)
-    return load_dataset("json", data_files={"train": urls}, split="train", streaming=True)
+    print(f"[PP HF] Found {len(paths)} JSONL/NDJSON shards under data/.", flush=True)
+    retry = Retry(total=5, connect=5, read=5, backoff_factor=1.5,
+                  status_forcelist=(429, 500, 502, 503, 504),
+                  allowed_methods=frozenset(["GET"]), respect_retry_after_header=True)
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=retry, pool_connections=4, pool_maxsize=4))
+    try:
+        for index, path in enumerate(paths, 1):
+            print(f"[PP HF] Streaming shard {index}/{len(paths)}: {path}", flush=True)
+            try:
+                yield from _iter_jsonl_shard(session, path)
+            except requests.RequestException as exc:
+                raise RuntimeError(f"Failed to stream Hugging Face shard {path}: {exc}") from exc
+    finally:
+        session.close()
+
 
 def _stream_json_files(paths: list[str]):
-    from datasets import load_dataset
-    urls = [f"https://huggingface.co/datasets/{REPO}/resolve/main/{p}" for p in paths]
-    return load_dataset("json", data_files={"train": urls}, split="train", streaming=True)
+    """Compatibility helper using the same line-oriented streaming implementation."""
+    retry = Retry(total=5, connect=5, read=5, backoff_factor=1.5,
+                  status_forcelist=(429, 500, 502, 503, 504),
+                  allowed_methods=frozenset(["GET"]), respect_retry_after_header=True)
+    session = requests.Session()
+    session.mount("https://", HTTPAdapter(max_retries=retry))
+    try:
+        for path in paths:
+            yield from _iter_jsonl_shard(session, path)
+    finally:
+        session.close()
 
 def _precinct_pair(row: dict[str, Any]) -> dict[str, Any]:
     report = str(row.get("report_text") or "").strip()
@@ -223,6 +263,9 @@ def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bo
                     if not isinstance(row, dict):
                         rejected["not_object"] += 1
                         continue
+                    if row.get("_pp_import_error"):
+                        rejected[str(row["_pp_import_error"])] += 1
+                        continue
                     record, reason = make_record(row, source_hint=stream_name)
                     if reason:
                         rejected[reason] += 1
@@ -248,7 +291,7 @@ def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bo
         "collection_license": "MIT (as declared by collection card)",
         "upstream_license_policy": "Each source_dataset retains its own license; individual upstream licenses have not yet been independently verified. The record field is explicitly marked unverified.",
         "dataset_viewer_rows_declared": 16_748_976,
-        "import_method": "HfApi.list_repo_files plus streaming JSON over all eligible data/*.jsonl and *.ndjson shards",
+        "import_method": "HfApi.list_repo_files plus HTTP iter_lines JSONL streaming over all eligible data/*.jsonl and *.ndjson shards; no whole-shard Arrow/pandas parsing",
         "limit": limit,
         "partial_import": bool(limit and accepted >= limit),
         "input_records_scanned": total,

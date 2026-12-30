@@ -8,6 +8,8 @@ on:
       - "pp_synthetic.py"
       - "pp_dataset.py"
       - "pp_dataset_sources.py"
+      - "pp_distillation_import.py"
+      - "test_pp_distillation_import.py"
       - "test_pp_dataset.py"
       - "test_pp_dataset_sources.py"
       - "data/contributions/**"
@@ -66,8 +68,8 @@ jobs:
 
       - name: Compile and verify PP tier parameter targets
         run: |
-          python -m py_compile pp.py pp_synthetic.py pp_dataset.py pp_dataset_sources.py
-          python -m unittest -v test_pp_data_quality.py test_pp_dataset.py test_pp_dataset_sources.py
+          python -m py_compile pp.py pp_synthetic.py pp_dataset.py pp_dataset_sources.py pp_distillation_import.py
+          python -m unittest -v test_pp_data_quality.py test_pp_dataset.py test_pp_dataset_sources.py test_pp_distillation_import.py
           python - <<'PY'
           import pp
           results = pp.validate_tier_configs()
@@ -234,6 +236,20 @@ jobs:
           test -s data/contributions/public_codesearchnet_python.jsonl.gz
           test -s data/contributions/PUBLIC_DATASET_IMPORT_REPORT.json
 
+      - name: Import Hugging Face distillation and cybersecurity dataset
+        env:
+          HF_HUB_DISABLE_TELEMETRY: "1"
+          HF_DATASETS_TRUST_REMOTE_CODE: "false"
+          HF_HOME: ${{ runner.temp }}/hf-distillation-cache
+        run: |
+          python -u pp_distillation_import.py
+          test -s data/distillation/pp_distillation_train.jsonl.gz
+          test -s artifacts/reports/PP_DISTILLATION_IMPORT_REPORT.json
+
+      - name: Remove Hugging Face download cache
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/hf-distillation-cache"
+
       - name: Validate and merge AI contribution datasets
         run: |
           python -u pp_dataset.py
@@ -247,7 +263,7 @@ jobs:
       - name: Remove imported source files after audit
         if: ${{ always() && (github.event_name == 'push' || inputs.mode == 'audit' || inputs.mode == 'train' || inputs.mode == 'all') }}
         run: |
-          rm -rf data/imported imported-data
+          rm -rf data/imported data/distillation imported-data
           echo "Imported source archives and raw JSONL files removed; original Release asset is unchanged."
           echo "Disk after cleanup:"
           df -h .

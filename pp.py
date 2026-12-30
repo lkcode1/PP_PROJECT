@@ -138,6 +138,7 @@ def discover_datasets():
         "__pycache__",
         "artifacts",
         ".pytest_cache",
+        "safety",
     }
 
     found = []

@@ -1,0 +1,27 @@
+name: PP FSDP trainer static validation
+
+on:
+  pull_request:
+    paths:
+      - "pp_train_kaggle_fsdp.py"
+      - "pp.py"
+      - ".github/workflows/pp-fsdp-static.yml"
+  push:
+    branches:
+      - kaggle-small-fsdp-training
+    paths:
+      - "pp_train_kaggle_fsdp.py"
+      - "pp.py"
+      - ".github/workflows/pp-fsdp-static.yml"
+
+jobs:
+  python-compile:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Compile PP trainer files
+        run: |
+          python -m py_compile pp.py pp_train_kaggle_fsdp.py

@@ -139,6 +139,7 @@ def discover_datasets():
         "artifacts",
         ".pytest_cache",
         "safety",
+        "evaluation",  # benchmark metadata is never an SFT training source
     }
 
     found = []

@@ -142,6 +142,8 @@ def discover_datasets():
         "evaluation",  # benchmark metadata is never an SFT training source
         "archive",      # quarantined/archive material is never an SFT training source
         "archives",     # raw archived source material is never an SFT training source
+        "distillation", # importer staging files are not canonical audited training data
+        "imported",     # raw imported source files are not canonical audited training data
     }
 
     found = []

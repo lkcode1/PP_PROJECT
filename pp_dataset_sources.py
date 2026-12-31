@@ -5,7 +5,8 @@ All emitted rows pass the shared PP data-safety screen before entering the clean
 """
 from __future__ import annotations
 import argparse, gzip, json, re
-from pathlib import Path\nfrom pp_data_safety import screen_record
+from pathlib import Path
+from pp_data_safety import screen_record
 
 SOURCES = {
     "aya": {"repo":"CohereLabs/aya_dataset","config":"default","split":"train","license":"apache-2.0","url":"https://huggingface.co/datasets/CohereLabs/aya_dataset"},

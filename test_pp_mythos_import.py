@@ -11,6 +11,7 @@ class MythosImportTests(unittest.TestCase):
         self.assertIsNone(reason)
         self.assertEqual(record["source_dataset"], "siddharthBarkund/claude_mythos_distilled_25k")
         self.assertTrue(record["not_official_claude_output"])
+        self.assertEqual(record["category"], "math")
 
     def test_actionable_cyber_pair_is_not_emitted(self):
         row = {"id":"m2","category":"cybersecurity","messages":[

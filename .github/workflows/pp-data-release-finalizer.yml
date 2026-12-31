@@ -1,9 +1,6 @@
 name: PP cleaned corpus release finalizer
 
 on:
-  push:
-    branches: [safeguard-first-2026-12-31]
-    paths:
   workflow_dispatch:
 
 permissions:

@@ -10,6 +10,8 @@ on:
       - "test_pp_distillation_import.py"
       - "test_pp_model_variants.py"
       - "test_pp_tokenization.py"
+      - "pp_mythos_import.py"
+      - "test_pp_mythos_import.py"
       - "data/safety/**"
       - "data/evaluation/**"
       - "PP_DATASET_CATALOG.md"
@@ -37,7 +39,7 @@ jobs:
       - name: Compile Python source
         run: |
           python -m pip install "requests>=2.31.0,<3"
-          python -m py_compile pp.py pp_distillation_import.py test_pp_distillation_import.py test_pp_model_variants.py test_pp_tokenization.py
+          python -m py_compile pp.py pp_distillation_import.py test_pp_distillation_import.py test_pp_model_variants.py test_pp_tokenization.py test_pp_mythos_import.py pp_mythos_import.py test_pp_mythos_import.py
 
       - name: Run data quality unit tests
         run: python -m unittest -v test_pp_data_quality.py test_pp_distillation_import.py test_pp_model_variants.py test_pp_tokenization.py

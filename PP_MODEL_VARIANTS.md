@@ -1,50 +1,75 @@
-# PP model variants: BASE and GUARDED
+# PP model variants: BASE (guarded) and UNGUARDED
 
-## Canonical definition
+## Canonical product definition
 
-- **PP BASE = PP UNRESTRICTED.** This is the original independently trained PP model with no PP safeguard layer attached.
-- **PP GUARDED = PP BASE + SAFEGUARD.** GUARDED reuses the exact BASE weights and adds a separately versioned safeguard package.
+The default product called **PP BASE** is the safeguard-applied model.
 
-The shared BASE model is trained once. Public training text is eligible regardless of whether Qwen- or Llama-family systems also used the same public dataset. This does NOT permit importing or depending on their pretrained weights, tokenizers, model architectures as packaged implementations, inference runtimes, llama.cpp, or GGUF. PP must train its own model and maintain its own implementation.
+- **PP BASE = shared PP core weights + enabled PP Safeguard.**
+- **PP UNGUARDED = the exact same shared PP core weights and inference implementation, with only the PP Safeguard disabled/omitted.**
+- Do not train two unrelated models. Train the core once, preserve its immutable checkpoint, and package two variants from that same checkpoint.
+- The safeguard is a separately versioned component. Its code, configuration, training data, and tests must not alter the shared core checkpoint.
 
-Safety-data split:
-- `PP_UNRESTRICTED.ppmd`: no safeguard-specific refusal/safety seed training. Do not include `data/safety/` in its training data.
-- `PP_GUARDED.ppmd`: the same BASE weights plus the separately trained/implemented safeguard. `data/safety/` is reserved for this guarded path only.
-- Ordinary cybersecurity education, defensive security, malware analysis, and safe programming datasets are not automatically classified as safeguard seeds; they can be included in the common BASE corpus after quality and provenance checks.
+This naming is intentionally different from the older convention where BASE meant unrestricted. All new build metadata and user-facing selectors must follow this document.
 
 ## Build graph
 
 ```text
-PP BASE training (from scratch)
-          |
-          +--> PP_UNRESTRICTED.ppmd
-          |
-          +--> BASE weights + safeguard package --> PP_GUARDED.ppmd
+PP core trained from scratch (one checkpoint)
+                 |
+       immutable core checkpoint
+                 |
+          +------+------+
+          |             |
+     PP BASE        PP UNGUARDED
+   safeguard ON     safeguard OFF
+          |             |
+   core + guard      core only
 ```
 
 ## Required invariants
 
-1. Preserve the original BASE checkpoint and hash before building GUARDED.
-2. GUARDED must reference the BASE checkpoint hash and the safeguard package version/hash.
-3. The safeguard is an independently testable layer: input-risk classification, response/output review, and code-execution policy.
-4. Guardrail-specific safety examples live under `data/safety/` and MUST NOT be mixed into BASE/UNRESTRICTED training. They are used only to train, tune, and test the GUARDED safeguard. The BASE data discovery code explicitly excludes this directory. General public cybersecurity, malware-analysis, and defensive-security learning data remains eligible for BASE when its provenance/license and content pass the normal data review.
-5. GUARDed should refuse clearly harmful requests immediately, without a confirmation prompt. It should still support benign programming, defensive security, malware analysis, incident response, and authorized vulnerability assessment.
-6. The safeguard must not treat a user's "yes" as authorization to facilitate real-world harm. It should provide a safe alternative where possible.
-7. Any code execution is subject to a separate sandbox policy. A VM is not, by itself, proof that a payload is safe.
+1. Train the PP core from scratch. No external pretrained model weights, tokenizer packages, inference runtimes, llama.cpp, GGUF, or model implementations may be imported.
+2. Preserve and hash the core checkpoint before packaging either variant.
+3. PP BASE and PP UNGUARDED must reference the exact same core checkpoint SHA-256 and core architecture/configuration.
+4. The only functional difference between variants is the safeguard layer and its explicitly documented policy/configuration. Do not silently change prompts, sampling, weights, tokenizer, context, or tool permissions between variants.
+5. PP BASE enables input-risk classification, policy decision, output review, and tool/code-execution policy enforcement.
+6. PP UNGUARDED omits/bypasses only that safeguard layer. It is not a separate model trained on a different corpus.
+7. Guardrail-specific safety examples live under `data/safety/`. They train/tune/evaluate the safeguard only and must never be included in the shared core corpus.
+8. General cybersecurity education, defensive security, incident response, malware analysis, and authorized vulnerability-assessment material may enter the shared core corpus after quality, provenance, privacy, and license review. Harmful operational instructions must be excluded or transformed into safe defensive examples rather than used as instructions to perform harm.
+9. A user's confirmation is not authorization to facilitate real-world harm. PP BASE must refuse harmful requests and provide safe alternatives where possible.
+10. Code execution is governed by a separate sandbox policy. A VM alone is not proof that a payload is safe.
+11. Never describe the safeguard as complete until runtime enforcement, adversarial tests, bypass tests, and variant-equivalence tests pass.
 
-## PPMD metadata contract (planned)
+## PPMD metadata contract
 
-Both files retain the same base architecture and base-weight identity.
+Both artifacts must embed the same `core_checkpoint_sha256` and core configuration.
 
-- `PP_UNRESTRICTED.ppmd`: `variant=unrestricted`, `base_model=true`, `safeguard.enabled=false`.
-- `PP_GUARDED.ppmd`: `variant=guarded`, `base_model=false`, `base_weights_sha256=<BASE hash>`, `safeguard.enabled=true`, `safeguard.version=<version>`, `safeguard_sha256=<package hash>`.
+- `PP_BASE.ppmd`: `variant=base`, `safeguard.enabled=true`, `safeguard.version=<version>`, `safeguard_sha256=<package hash>`.
+- `PP_UNGUARDED.ppmd`: `variant=unguarded`, `safeguard.enabled=false`, `safeguard_sha256=null`.
+- Both artifacts must record the same `core_checkpoint_sha256`, parameter count, tokenizer identity, and architecture identity.
+- Build validation must fail if core hashes or architecture metadata differ.
 
-The GUARDED artifact is not considered complete until metadata, safeguard files, behavioral tests, and hashes all agree.
+## Dataset policy
 
-## Data-source independence rule
+- Preserve the currently published cleaned dataset and its checksum as an immutable input.
+- Build a new versioned merged dataset; never overwrite the old release.
+- Candidate additions include the Manusagents Open Distillation Codex collection and the ansulev Claude-Mythos-distilled-25k dataset. Neither dataset is an official model-provider release merely because model names appear in its title or description.
+- Normalize each source into PP's instruction/output schema; retain source dataset, source shard, source category, declared license, and source URL.
+- Deduplicate against the existing cleaned train and validation data and across all new sources using exact hashes, with bounded-memory/disk-backed indexing.
+- Run structural quality checks, privacy screening, language/domain classification, contamination checks, and cybersecurity-specific review before accepting records.
+- Keep the validation split isolated. Do not append new training examples to validation data.
+- Preserve upstream license provenance. A collection-level license does not automatically override the license of each upstream source.
+- Shared core data may include safe cybersecurity learning and defense. Guardrail-only allow/refuse policy examples remain isolated under `data/safety/`.
 
-The source/model distinction is explicit: data that another model family may have trained on is not itself that model. PP may learn from eligible public text datasets, including datasets also used by Qwen/Llama systems. PP must not download, import, link, or execute those model weights or their runtime/toolchain. Source lineage and upstream licenses must still be recorded and reviewed; this rule is not a blanket license grant.
+## Safeguard implementation stages
 
-## Current implementation status
+1. Define policy labels and threat taxonomy, including benign, defensive, dual-use, harmful, privacy-invasive, and disallowed tool-execution requests.
+2. Build a balanced, reviewed safeguard dataset separate from core training data.
+3. Implement an independently testable safeguard package: request classifier, policy decision, response/output review, and tool-execution gate.
+4. Add adversarial and regression tests for false refusals, missed harmful requests, prompt injection, obfuscation, multilingual inputs, and attempts to bypass tool restrictions.
+5. Package PP BASE with safeguard enabled and PP UNGUARDED with only the safeguard omitted.
+6. Verify shared core hashes and run the same evaluation suite against both variants, recording the expected behavioral differences.
 
-This document defines the target architecture. It does not claim that the safeguard runtime, its training pipeline, or either final PPMD artifact has been completed. Those components require implementation and tests before release.
+## Current status
+
+This document records the agreed target design. It does not claim that the full safeguard runtime, merged dataset, trained core, or either final PPMD artifact has been completed. The existing guardrail seed file is only a small initial seed, not a production safeguard dataset or a complete enforcement system.

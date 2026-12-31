@@ -1,4 +1,5 @@
 name: PP versioned data supplement build
+# Data-only pipeline: archive content is excluded; model training is never invoked.
 
 on:
   push:

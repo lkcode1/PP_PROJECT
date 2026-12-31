@@ -14,7 +14,6 @@ on:
       - "pp_data_safety.py"
       - "pp_merge_cleaned_corpus.py"
       - "data/evaluation/**"
-      - ".github/workflows/pp-data-build.yml"
   workflow_dispatch:
     inputs:
       per_domain:

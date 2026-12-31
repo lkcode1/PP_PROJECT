@@ -12,6 +12,28 @@ class PPModelVariantTests(unittest.TestCase):
         discovered = {p.resolve() for p in pp.discover_datasets()}
         self.assertNotIn(safety_file, discovered)
 
+
+    def test_archive_and_archives_are_excluded_from_sft_discovery(self):
+        paths = [
+            Path("data/archive/temporary_quarantine.jsonl"),
+            Path("data/archives/temporary_quarantine.jsonl"),
+        ]
+        discovered = set()
+        try:
+            for path in paths:
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text('{"instruction":"x","output":"y"}\\n', encoding="utf-8")
+            discovered = {p.resolve() for p in pp.discover_datasets()}
+            for path in paths:
+                self.assertNotIn(path.resolve(), discovered)
+        finally:
+            for path in paths:
+                path.unlink(missing_ok=True)
+                try:
+                    path.parent.rmdir()
+                except OSError:
+                    pass
+
     def test_guardrail_seed_schema_and_labels(self):
         path = Path("data/safety/guardrail_seed.jsonl")
         labels = set()

@@ -8,6 +8,7 @@ from __future__ import annotations
 import argparse, gzip, hashlib, json, re
 from collections import Counter
 from pathlib import Path
+from pp_data_safety import screen_record
 
 REPO = "siddharthBarkund/claude_mythos_distilled_25k"
 URL = "https://huggingface.co/datasets/" + REPO
@@ -61,6 +62,9 @@ def classify(row):
         "red teaming": "cybersecurity", "red_team": "cybersecurity",
     }
     normalized_category = category_map.get(category, "reasoning")
+    safe, safety_reason, _fingerprint = screen_record(prompt, answer, normalized_category)
+    if not safe:
+        return None, safety_reason
     record = {
         "instruction": prompt,
         "output": answer,
@@ -70,7 +74,7 @@ def classify(row):
         "synthetic": True,
         "generator": "PP-MYTHOS-LABELLED-SYNTHETIC-IMPORT-1.0",
         "source_dataset": REPO,
-        "source_license": "Apache-2.0 (dataset card declaration)",
+        "source_license": "Apache-2.0 (dataset card declaration; verify before redistribution)",
         "source_url": URL,
         "source_id": str(row.get("id") or ""),
         "source_category": category,

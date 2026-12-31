@@ -50,7 +50,11 @@ def main():
     train_files,val_files=find_base(a.base_dir)
     out=Path(a.output_dir); out.mkdir(parents=True,exist_ok=True)
     report_path=Path(a.report); report_path.parent.mkdir(parents=True,exist_ok=True)
-    db=sqlite3.connect(":memory:")
+    db_path=out/".pp_merge_seen.sqlite3"
+    db=sqlite3.connect(str(db_path))
+    db.execute("PRAGMA journal_mode=OFF")
+    db.execute("PRAGMA synchronous=OFF")
+    db.execute("PRAGMA temp_store=FILE")
     db.execute("CREATE TABLE seen (digest TEXT PRIMARY KEY, split TEXT NOT NULL)")
     counts=Counter(); cats={"train":Counter(),"validation":Counter()}
     hashes={"train":hashlib.sha256(),"validation":hashlib.sha256()}
@@ -101,6 +105,8 @@ def main():
                 add(row,split,p.name)
     finally:
         for w in writers.values(): w.close()
+        db.close()
+        db_path.unlink(missing_ok=True)
     for k,p in tmp.items(): p.replace(paths[k])
     report={
       "schema_version":"PP-CLEANED-CORPUS-MERGE-1.0",

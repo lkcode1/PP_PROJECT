@@ -17,6 +17,8 @@ class PPModelVariantTests(unittest.TestCase):
         paths = [
             Path("data/archive/temporary_quarantine.jsonl"),
             Path("data/archives/temporary_quarantine.jsonl"),
+            Path("data/distillation/temporary_import.jsonl"),
+            Path("data/imported/temporary_raw.jsonl"),
         ]
         discovered = set()
         try:

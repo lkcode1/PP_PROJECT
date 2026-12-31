@@ -12,6 +12,8 @@ on:
       - "test_pp_tokenization.py"
       - "pp_mythos_import.py"
       - "pp_data_safety.py"
+      - "pp_merge_cleaned_corpus.py"
+      - "test_pp_merge_cleaned_corpus.py"
       - "test_pp_data_safety.py"
       - "test_pp_mythos_import.py"
       - "data/safety/**"

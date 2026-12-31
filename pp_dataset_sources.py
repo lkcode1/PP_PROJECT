@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Download selected public, permissively licensed datasets and convert them to PP JSONL."""
+"""Download selected public, permissively licensed datasets and convert them to PP JSONL.
+
+All emitted rows pass the shared PP data-safety screen before entering the clean corpus.
+"""
 from __future__ import annotations
 import argparse, gzip, json, re
 from pathlib import Path\nfrom pp_data_safety import screen_record

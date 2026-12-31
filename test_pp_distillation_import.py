@@ -33,7 +33,7 @@ class DistillationImportTests(unittest.TestCase):
         self.assertEqual(record["source_dataset"], "org/claude_data")
         self.assertEqual(record["source_category"], "distilled")
         self.assertEqual(record["category"], "reasoning")
-        self.assertEqual(record["source_license"], "collection-mit; upstream-license-unverified")
+        self.assertEqual(record["source_license"], "MIT (collection card declaration); upstream-license-unverified")
         self.assertTrue(record["provenance_review_required"])
 
 

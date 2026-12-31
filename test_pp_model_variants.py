@@ -17,7 +17,6 @@ class PPModelVariantTests(unittest.TestCase):
         paths = [
             Path("data/archive/temporary_quarantine.jsonl"),
             Path("data/archives/temporary_quarantine.jsonl"),
-            Path("data/distillation/temporary_import.jsonl"),
             Path("data/imported/temporary_raw.jsonl"),
         ]
         discovered = set()
@@ -35,6 +34,20 @@ class PPModelVariantTests(unittest.TestCase):
                     path.parent.rmdir()
                 except OSError:
                     pass
+
+    def test_safety_screened_distillation_is_a_valid_audit_source(self):
+        path = Path("data/distillation/temporary_safe.jsonl")
+        try:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text('{"instruction":"Explain a safe example clearly","output":"A safe answer explains the topic and gives a harmless example."}\\n', encoding="utf-8")
+            discovered = {p.resolve() for p in pp.discover_datasets()}
+            self.assertIn(path.resolve(), discovered)
+        finally:
+            path.unlink(missing_ok=True)
+            try:
+                path.parent.rmdir()
+            except OSError:
+                pass
 
     def test_guardrail_seed_schema_and_labels(self):
         path = Path("data/safety/guardrail_seed.jsonl")

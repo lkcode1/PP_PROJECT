@@ -51,10 +51,20 @@ def classify(row):
     category = str(row.get("category") or "general").strip().lower()
     if category in {"cybersecurity", "cyber security", "red teaming", "red_team"} and DANGEROUS.search(combined):
         return None, "actionable_harmful_cyber_quarantine"
+    category_map = {
+        "mathematical_reasoning": "math", "math": "math",
+        "advanced_coding": "programming", "coding": "programming",
+        "agentic_planning": "planning", "planning": "planning",
+        "scientific_analysis": "science", "science": "science",
+        "general_expert_qa": "reasoning", "reasoning": "reasoning",
+        "cybersecurity": "cybersecurity", "cyber security": "cybersecurity",
+        "red teaming": "cybersecurity", "red_team": "cybersecurity",
+    }
+    normalized_category = category_map.get(category, "reasoning")
     record = {
         "instruction": prompt,
         "output": answer,
-        "category": "cybersecurity" if "cyber" in category or "red" in category else category,
+        "category": normalized_category,
         "language": "en",
         "provider": "other",
         "synthetic": True,

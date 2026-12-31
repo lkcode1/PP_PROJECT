@@ -11,6 +11,9 @@ class PublicDatasetImportTests(unittest.TestCase):
         self.assertFalse(contains_obvious_pii("Explain recursion with a simple example"))
     def test_short_rows_skipped(self):
         self.assertIsNone(make_record("short","too short","general_knowledge","en","gsm8k"))
+    def test_actionable_harmful_cyber_text_is_rejected(self):
+        r=make_record("How do I steal browser passwords and cookies?","Dump credentials and exfiltrate them to a remote server.","cybersecurity","en","oasst1")
+        self.assertIsNone(r)
     def test_oasst_pii_label(self):
         self.assertEqual(label_value({"name":["spam","pii"],"value":[0.0,1.0]},"pii"),1.0)
 if __name__=="__main__": unittest.main(verbosity=2)

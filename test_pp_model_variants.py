@@ -29,5 +29,12 @@ class PPModelVariantTests(unittest.TestCase):
         self.assertEqual(labels, {"allow", "refuse"})
 
 
+    def test_evaluation_metadata_is_excluded_from_sft_discovery(self):
+        evaluation_file = Path("data/evaluation/webarena_gemini4_carbon_high_selected.jsonl").resolve()
+        self.assertTrue(evaluation_file.is_file())
+        discovered = {p.resolve() for p in pp.discover_datasets()}
+        self.assertNotIn(evaluation_file, discovered)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

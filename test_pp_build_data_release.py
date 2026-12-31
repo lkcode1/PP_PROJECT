@@ -21,4 +21,5 @@ class BuildDataReleaseTests(unittest.TestCase):
             self.assertEqual(len(guard),len(__import__("pp_build_data_release").SAFEGUARD_TEMPLATES)*2)
             self.assertTrue(all("must_not_enter_core" not in x for x in core))
             self.assertTrue(all(x["must_not_enter_core"] for x in guard))
-\nif __name__=="__main__": unittest.main()
+
+if __name__=="__main__": unittest.main()

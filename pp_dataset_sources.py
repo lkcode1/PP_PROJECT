@@ -25,6 +25,8 @@ def make_record(instruction, output, category, language, source_id):
     instruction=str(instruction or "").strip(); output=str(output or "").strip()
     if len(instruction)<8 or len(output)<16: return None
     if contains_obvious_pii(instruction) or contains_obvious_pii(output): return None
+    safe, _reason, _fingerprint = screen_record(instruction, output, category)
+    if not safe: return None
     meta=SOURCES[source_id]
     return {"instruction":instruction,"output":output,"category":category,"language":language or "und",
       "provider":"other","synthetic":False,"generator":"PUBLIC-DATASET-IMPORT-1.0",

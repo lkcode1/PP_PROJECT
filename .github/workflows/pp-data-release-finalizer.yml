@@ -63,6 +63,21 @@ jobs:
           ROOT="unpacked/artifacts/data-release"
           test -s "$ROOT/cleaned_train_balanced.jsonl.gz"
           test -s "$ROOT/cleaned_val_balanced.jsonl.gz"
+          python - <<'PY'
+          import hashlib, json
+          from pathlib import Path
+          root=Path("unpacked/artifacts/data-release")
+          report_path=root/"DATA_MERGE_AUDIT_REPORT.json"
+          report=json.loads(report_path.read_text(encoding="utf-8"))
+          for key,name in (("train","cleaned_train_balanced.jsonl.gz"),("validation","cleaned_val_balanced.jsonl.gz")):
+              path=root/name
+              old=report["outputs"][key].get("sha256")
+              report["outputs"][key]["content_sha256"]=old
+              report["outputs"][key]["sha256"]=hashlib.sha256(path.read_bytes()).hexdigest()
+              report["outputs"][key]["bytes"]=path.stat().st_size
+          report["integrity_note"]="sha256 is the hash of the compressed release file; content_sha256 hashes the uncompressed JSONL stream."
+          report_path.write_text(json.dumps(report,ensure_ascii=False,indent=2)+"\\n",encoding="utf-8")
+          PY
           cd unpacked
           zip -9 -r "../PP-DATA-SUPPLEMENT-$RUN_NUMBER-CORE.zip" artifacts/data-release \
             -x "artifacts/data-release/cleaned_train_balanced.jsonl.gz" \

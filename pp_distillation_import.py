@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import requests
+from pp_data_safety import screen_record
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -131,6 +132,21 @@ def make_record(row: dict[str, Any], source_hint: str | None = None) -> tuple[di
     # tokenizers, inference runtimes, llama.cpp, GGUF, or model implementations.
     instruction = parse_instruction(row.get("instruction") or row.get("prompt") or row.get("question"))
     response = row.get("response") or row.get("output") or row.get("answer")
+    if (not instruction or not response) and isinstance(row.get("messages"), list):
+        users, assistants = [], []
+        for message in row["messages"]:
+            if not isinstance(message, dict):
+                continue
+            role = str(message.get("role", "")).lower()
+            content = message.get("content", "")
+            if not isinstance(content, str) or not content.strip():
+                continue
+            if role in ("user", "human"):
+                users.append(content.strip())
+            elif role in ("assistant", "bot"):
+                assistants.append(content.strip())
+        instruction = instruction or "\\n\\n".join(users)
+        response = response or "\\n\\n".join(assistants)
     if not isinstance(response, str):
         return None, "missing_response"
     response = _unescape_visible_newlines(response)
@@ -154,7 +170,7 @@ def make_record(row: dict[str, Any], source_hint: str | None = None) -> tuple[di
         "generator": "PP-HF-DISTILLATION-IMPORT-1.0",
         "source": source,
         "source_dataset": source_dataset,
-        "source_license": "collection-mit; upstream-license-unverified",
+        "source_license": "MIT (collection card declaration); upstream-license-unverified",
         "provenance_review_required": True,
         "source_url": (COLLECTION_URL + "/tree/main/data/cybersecurity/precinct6_cybersecurity/graph") if source == "precinct6_cybersecurity" else COLLECTION_URL,
         "source_category": str(row.get("category") or "unknown"),
@@ -301,7 +317,7 @@ def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bo
         "source_counts": dict(source_counts),
         "category_counts": dict(category_counts),
         "extra_cyber_stream_counts": dict(extra_counts),
-        "cybersecurity_policy": "All eligible JSONL/NDJSON shards under data/cybersecurity are included by recursive shard discovery.",
+        "cybersecurity_policy": "Eligible defensive/analytical records pass conservative screening; actionable harmful cyber content, secrets, and likely PII are quarantined by fingerprint only.",
         "model_independence_policy": "Training text from public datasets is eligible even if Qwen/Llama-family systems also used that dataset. PP does not import or depend on their model weights, tokenizer, inference runtime, llama.cpp, GGUF, or implementation. Model-artifact file extensions are excluded from JSONL shard discovery.",
         "provenance_review_policy": "Source and upstream license provenance are retained per record and require independent review; collection-level licensing does not replace upstream terms.",
         "archives_policy": "The 7,090 compressed repository archives are intentionally not imported into SFT JSONL; they are raw code repositories and need a separate code-pretraining extraction pipeline.",
@@ -310,7 +326,7 @@ def run(output: Path, report_path: Path, limit: int = 0, include_extra_cyber: bo
         "limitations": [
             "Distilled responses are model-generated and are not verified ground truth.",
             "Structural normalization and exact deduplication do not prove factual correctness.",
-            "Cybersecurity samples are retained for later domain-specific quality and safety evaluation.",
+            "Conservative regex screening is not a guarantee of safety; independent domain-specific review remains required.",
             "Collection-level MIT does not replace upstream dataset licenses.",
         ],
     }

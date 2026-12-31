@@ -70,6 +70,21 @@ Both artifacts must embed the same `core_checkpoint_sha256` and core configurati
 5. Package PP BASE with safeguard enabled and PP UNGUARDED with only the safeguard omitted.
 6. Verify shared core hashes and run the same evaluation suite against both variants, recording the expected behavioral differences.
 
-## Current status
+## Current status (2026-12-31)
 
-This document records the agreed target design. It does not claim that the full safeguard runtime, merged dataset, trained core, or either final PPMD artifact has been completed. The existing guardrail seed file is only a small initial seed, not a production safeguard dataset or a complete enforcement system.
+Implemented and pushed on branch `safeguard-first-2026-12-31`:
+- `pp_safeguard.py`: deterministic rule-based baseline for request classification, output review, and tool-execution gating.
+- `test_pp_safeguard.py`: baseline policy tests.
+- `pp_build_data_release.py`: reproducible synthetic core and isolated safeguard data generation.
+- `.github/workflows/pp-data-build.yml`: CI generation, test, artifact, and versioned release workflow.
+- Successful workflow run: `52878011531` (run 6); 19 tests passed.
+- Generated supplement release: `pp-data-supplement-6`; 20,000 synthetic core rows and 3,000 separate safeguard rows.
+
+Not yet completed:
+- This safeguard is a rule-based baseline, not a trained classifier and not a production-complete enforcement system. It requires broader multilingual/adversarial testing and integration into PP's actual inference and tool runtime.
+- The 23,000-row supplement is separate from the immutable run35 cleaned dataset; it has not yet been merged, deduplicated against run35, or passed through the full dataset audit.
+- Third-party Manusagents and ansulev data have not been imported into the core corpus. Their source-level license, provenance, privacy, and safety review remains required.
+- No PP core model has been trained and no final PPMD variants have been packaged.
+- The original 12-row guardrail seed remains unchanged and separate.
+
+Do not treat a generated supplement or passing unit tests as proof of model quality or production safety.

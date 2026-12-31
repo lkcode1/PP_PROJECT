@@ -23,7 +23,7 @@ class PPModelVariantTests(unittest.TestCase):
         try:
             for path in paths:
                 path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text('{"instruction":"x","output":"y"}\\n', encoding="utf-8")
+                path.write_text(json.dumps({"instruction":"x","output":"y"}) + chr(10), encoding="utf-8")
             discovered = {p.resolve() for p in pp.discover_datasets()}
             for path in paths:
                 self.assertNotIn(path.resolve(), discovered)

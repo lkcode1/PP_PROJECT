@@ -4,7 +4,6 @@ on:
   push:
     branches: [safeguard-first-2026-12-31]
     paths:
-      - ".github/workflows/pp-data-release-finalizer.yml"
   workflow_dispatch:
 
 permissions:

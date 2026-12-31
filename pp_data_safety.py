@@ -32,7 +32,7 @@ def screen_record(instruction: str, output: str, category: str) -> tuple[bool, s
         return False, "pii_email", digest
     if PHONE.search(combined):
         return False, "pii_phone_candidate", digest
-    if SECRET.search(combined):
+    if SECRET.search(combined) or PRIVATE_KEY.search(combined):
         return False, "credential_or_secret_material", digest
     for pattern in HARMFUL:
         if pattern.search(combined):

@@ -11,6 +11,7 @@ on:
       - "pp_safeguard.py"
       - "pp_mythos_import.py"
       - "pp_distillation_import.py"
+      - "pp_dataset_sources.py"
       - "pp_data_safety.py"
       - "pp_merge_cleaned_corpus.py"
       - "data/evaluation/**"
@@ -100,13 +101,30 @@ jobs:
           if r["accepted_records"] < 1:
               raise SystemExit("No safe Manusagents records were accepted.")
           PY
+      - name: Import four licensed public datasets with safety screening
+        run: |
+          python -u pp_dataset_sources.py --sources all
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("data/contributions/PUBLIC_DATASET_IMPORT_REPORT.json").read_text())
+          for name, item in r["sources"].items(): print(name, item["records"], item["license"])
+          if set(r["sources"]) != {"aya","oasst1","gsm8k","codesearchnet_python"}:
+              raise SystemExit("Public source import set is incomplete.")
+          if not all(x["records"] > 0 for x in r["sources"].values()):
+              raise SystemExit("One or more licensed public datasets produced no accepted records.")
+          PY
       - name: Merge run35 plus approved non-archive data and exact-deduplicate
         run: |
           python -u pp_merge_cleaned_corpus.py \
             --base-dir artifacts/base35/extracted \
             --supplement artifacts/data-release/pp_core_synthetic.jsonl.gz \
             --supplement data/distillation/pp_mythos_safe.jsonl.gz \
-            --supplement data/distillation/pp_distillation_train.jsonl.gz
+            --supplement data/distillation/pp_distillation_train.jsonl.gz \
+            --supplement data/contributions/public_aya.jsonl.gz \
+            --supplement data/contributions/public_oasst1.jsonl.gz \
+            --supplement data/contributions/public_gsm8k.jsonl.gz \
+            --supplement data/contributions/public_codesearchnet_python.jsonl.gz
           python - <<'PY'
           import json
           from pathlib import Path
@@ -122,6 +140,7 @@ jobs:
           PY
           cp artifacts/reports/DATA_MERGE_AUDIT_REPORT.json artifacts/data-release/
           cp artifacts/reports/PP_DISTILLATION_IMPORT_REPORT.json artifacts/data-release/
+          cp data/contributions/PUBLIC_DATASET_IMPORT_REPORT.json artifacts/data-release/
           cp artifacts/processed/cleaned_train_balanced.jsonl.gz artifacts/data-release/
           cp artifacts/processed/cleaned_val_balanced.jsonl.gz artifacts/data-release/
       - name: Include WebArena-Pro evaluation metadata (not SFT)
@@ -146,4 +165,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           TAG="pp-data-supplement-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" "PP-DATA-SUPPLEMENT-${GITHUB_RUN_NUMBER}.zip" artifacts/data-release/cleaned_train_balanced.jsonl.gz artifacts/data-release/cleaned_val_balanced.jsonl.gz artifacts/data-release/DATA_MERGE_AUDIT_REPORT.json artifacts/data-release/PP_DISTILLATION_IMPORT_REPORT.json --title "PP data supplement ${GITHUB_RUN_NUMBER}" --notes "Synthetic core, isolated safeguard-only samples, safety-screened Mythos-labelled synthetic text, WebArena evaluation metadata (not SFT), and a newly merged run35 + safe non-archive Manusagents corpus. The merged train/validation assets and audit reports are new immutable artifacts. Archived content and evaluation metadata are excluded from SFT. No model training was run. Existing run35 remains unchanged."
+          gh release create "$TAG" "PP-DATA-SUPPLEMENT-${GITHUB_RUN_NUMBER}.zip" artifacts/data-release/cleaned_train_balanced.jsonl.gz artifacts/data-release/cleaned_val_balanced.jsonl.gz artifacts/data-release/DATA_MERGE_AUDIT_REPORT.json artifacts/data-release/PP_DISTILLATION_IMPORT_REPORT.json artifacts/data-release/PUBLIC_DATASET_IMPORT_REPORT.json --title "PP data supplement ${GITHUB_RUN_NUMBER}" --notes "Synthetic core, isolated safeguard-only samples, safety-screened Mythos-labelled synthetic text, WebArena evaluation metadata (not SFT), and a newly merged run35 + safe non-archive Manusagents corpus. The merged train/validation assets and audit reports are new immutable artifacts. Archived content and evaluation metadata are excluded from SFT. No model training was run. Existing run35 remains unchanged."

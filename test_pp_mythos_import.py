@@ -1,4 +1,4 @@
-"""Regression tests for safe Mythos-labelled dataset import."""
+"""Regression tests for safe Mythos-labelled dataset import (CI pipeline)."""
 import unittest
 from pp_mythos_import import classify
 

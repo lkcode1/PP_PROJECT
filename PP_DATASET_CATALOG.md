@@ -48,10 +48,22 @@ Updated: 2026-12-31
 - Evaluation-only files are excluded from `pp.py` SFT dataset discovery.
 - Safety-only seed data stays under `data/safety/` and is excluded from SFT discovery.
 
-## Remaining data work (not falsely marked complete)
-1. Download and verify the immutable run35 ZIP in CI; inspect its internal file manifest.
-2. Import eligible Manusagents shards with per-source license/provenance retention and exact deduplication.
-3. Convert the accessible Mythos-labelled 25K corpus into normalized messages, validate factuality/duplicates, and separate defensive cyber examples from actionable harmful instructions.
-4. Obtain authorized access to WebArena-Pro private trace archives before extracting trajectory content; metadata is already preserved for evaluation.
-5. Merge only approved core records with run35, preserve the prior train/validation boundary, run the full quality/safety audit, and publish a new immutable release.
-6. Do not start training in this data-only phase.
+## Current non-archive corpus build (2026-12-31)
+- Build workflow: `PP versioned data supplement build`; latest full build run: `52881822647`.
+- Immutable baseline: run35 ZIP is downloaded and SHA-256 verified before extraction; run35 remains unchanged.
+- New core supplements are being imported into a new run36-style corpus: synthetic core, safe subset of the 25K Mythos-labelled synthetic dataset (not official Claude output), all eligible Manusagents JSONL shards (566 listed shards, approximately 9.80 GiB source JSONL), and four licensed public datasets:
+  - CohereLabs/aya_dataset (Apache-2.0, train split)
+  - OpenAssistant/oasst1 (Apache-2.0, train split)
+  - openai/gsm8k (MIT, main/train split)
+  - Nan-Do/instructional_code-search-net-python (Apache-2.0, train split)
+- Shared conservative PII/secret/actionable-cyber screening is applied to new imports. Exact normalized-pair deduplication is global across baseline train/validation and new supplements; original run35 split membership is preserved, new rows use deterministic 98/2 split.
+- Archive/archive-folder inputs, safety-only seed examples, and evaluation metadata are not merged into SFT. The safeguard-only synthetic file remains a separate package member.
+- WebArena-Pro remains evaluation-only: 300 metadata rows are preserved; the six private trace archives were not imported because authorized access is unavailable.
+- The merge output is a new immutable release. No model training is run in this phase.
+
+## Remaining limitations
+1. Manusagents upstream per-source licenses are not all independently verified; each record retains its source and an explicit provenance-review marker. Collection-level MIT is not treated as proof of every upstream license.
+2. Mythos-labelled synthetic answers and model-distilled answers are not verified ground truth; factuality and source attribution need human review.
+3. WebArena private trace payloads remain unavailable without authorized Hugging Face access.
+4. The current regex screening is conservative triage, not a guarantee that every record is safe.
+5. No model training or checkpoint generation has been performed.

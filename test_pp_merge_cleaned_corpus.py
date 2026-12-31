@@ -8,7 +8,7 @@ class MergeCorpusTests(unittest.TestCase):
             root=Path(td); base=root/"base"; (base/"train").mkdir(parents=True); (base/"val").mkdir()
             def write(path, rows):
                 with gzip.open(path,"wt",encoding="utf-8") as f:
-                    for row in rows: f.write(json.dumps(row)+"\\n")
+                    for row in rows: f.write(json.dumps(row)+"\n")
             a={"instruction":"Explain a Python list comprehension clearly","output":"A list comprehension builds a list from an iterable using an expression and optional condition.","category":"programming"}
             b={"instruction":"Explain why the sky appears blue to human observers","output":"Shorter blue wavelengths are scattered more strongly by molecules in the atmosphere.","category":"science"}
             write(base/"train"/"cleaned_train.jsonl.gz",[a])

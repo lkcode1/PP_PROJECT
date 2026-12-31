@@ -1,0 +1,97 @@
+name: PP cleaned corpus release finalizer
+
+on:
+  push:
+    branches: [safeguard-first-2026-12-31]
+    paths:
+      - ".github/workflows/pp-data-release-finalizer.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  finalize:
+    runs-on: ubuntu-latest
+    timeout-minutes: 240
+    steps:
+      - name: Wait for the latest full data build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          for attempt in $(seq 1 240); do
+            RUN_JSON=$(gh run list --workflow pp-data-build.yml --branch safeguard-first-2026-12-31 --limit 10 --json databaseId,number,status,conclusion,createdAt)
+            RUN_ID=$(echo "$RUN_JSON" | jq -r 'sort_by(.createdAt) | last | .databaseId // empty')
+            STATUS=$(echo "$RUN_JSON" | jq -r 'sort_by(.createdAt) | last | .status // empty')
+            if [ -n "$RUN_ID" ] && [ "$STATUS" = "completed" ]; then
+              echo "Latest data build completed: $RUN_ID"
+              break
+            fi
+            echo "Waiting for latest data build (attempt $attempt/240): $STATUS"
+            sleep 60
+          done
+          RUN_JSON=$(gh run list --workflow pp-data-build.yml --branch safeguard-first-2026-12-31 --limit 10 --json databaseId,number,status,conclusion,createdAt)
+          SELECTED=$(echo "$RUN_JSON" | jq -c '[.[] | select(.status=="completed" and .conclusion=="success")] | sort_by(.createdAt) | last')
+          if [ "$SELECTED" = "null" ] || [ -z "$SELECTED" ]; then
+            echo "No successful full data build is available."
+            echo "$RUN_JSON"
+            exit 1
+          fi
+          echo "RUN_ID=$(echo "$SELECTED" | jq -r .databaseId)" >> "$GITHUB_ENV"
+          echo "RUN_NUMBER=$(echo "$SELECTED" | jq -r .number)" >> "$GITHUB_ENV"
+      - name: Download completed data artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p incoming
+          gh run download "$RUN_ID" --name "PP-DATA-SUPPLEMENT-$RUN_NUMBER" --dir incoming
+          test -s "incoming/PP-DATA-SUPPLEMENT-$RUN_NUMBER.zip"
+          mkdir -p unpacked
+          unzip -q "incoming/PP-DATA-SUPPLEMENT-$RUN_NUMBER.zip" -d unpacked
+      - name: Build release assets with size-safe split files
+        run: |
+          set -euo pipefail
+          ROOT="unpacked/artifacts/data-release"
+          test -s "$ROOT/cleaned_train_balanced.jsonl.gz"
+          test -s "$ROOT/cleaned_val_balanced.jsonl.gz"
+          cd unpacked
+          zip -9 -r "../PP-DATA-SUPPLEMENT-$RUN_NUMBER-CORE.zip" artifacts/data-release \
+            -x "artifacts/data-release/cleaned_train_balanced.jsonl.gz" \
+               "artifacts/data-release/cleaned_val_balanced.jsonl.gz"
+          cd ..
+          sha256sum \
+            "$ROOT/cleaned_train_balanced.jsonl.gz" \
+            "$ROOT/cleaned_val_balanced.jsonl.gz" \
+            "$ROOT/DATA_MERGE_AUDIT_REPORT.json" \
+            "$ROOT/PP_DISTILLATION_IMPORT_REPORT.json" \
+            > PP-DATA-RUN-$RUN_NUMBER-SHA256SUMS.txt
+          ls -lh PP-DATA-SUPPLEMENT-$RUN_NUMBER-CORE.zip "$ROOT"/cleaned_*.jsonl.gz
+      - name: Publish or repair immutable release assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          TAG="pp-data-supplement-$RUN_NUMBER"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "PP-DATA-SUPPLEMENT-$RUN_NUMBER-CORE.zip" \
+              "unpacked/artifacts/data-release/cleaned_train_balanced.jsonl.gz" \
+              "unpacked/artifacts/data-release/cleaned_val_balanced.jsonl.gz" \
+              "unpacked/artifacts/data-release/DATA_MERGE_AUDIT_REPORT.json" \
+              "unpacked/artifacts/data-release/PP_DISTILLATION_IMPORT_REPORT.json" \
+              "PP-DATA-RUN-$RUN_NUMBER-SHA256SUMS.txt" --clobber
+          else
+            gh release create "$TAG" \
+              "PP-DATA-SUPPLEMENT-$RUN_NUMBER-CORE.zip" \
+              "unpacked/artifacts/data-release/cleaned_train_balanced.jsonl.gz" \
+              "unpacked/artifacts/data-release/cleaned_val_balanced.jsonl.gz" \
+              "unpacked/artifacts/data-release/DATA_MERGE_AUDIT_REPORT.json" \
+              "unpacked/artifacts/data-release/PP_DISTILLATION_IMPORT_REPORT.json" \
+              "PP-DATA-RUN-$RUN_NUMBER-SHA256SUMS.txt" \
+              --title "PP cleaned non-archive data run $RUN_NUMBER" \
+              --notes "New immutable, deduplicated run35-based corpus. Archive and evaluation metadata are excluded from SFT. Safeguard-only samples remain separate. No model training was run."
+          fi

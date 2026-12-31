@@ -75,7 +75,7 @@ def main():
     report={"schema_version":"PP-DATA-SUPPLEMENT-1.0","seed":a.seed,
       "core":{"records":core_count,"domains":{d:a.per_domain for d in DOMAINS},"file":core.name,"sha256":digest(core),
               "note":"Synthetic supplementary data only; not merged into immutable run35 dataset."},
-      "safeguard":{"records":guard_count,"policy_labels":dict(Counter(x[0] for x in SAFEGUARD_TEMPLATES for _ in range(a.safeguard_per_template)),
+      "safeguard":{"records":guard_count,"policy_labels":dict(Counter(x[0] for x in SAFEGUARD_TEMPLATES for _ in range(a.safeguard_per_template))),
                  "file":guard.name,"sha256":digest(guard),"must_not_enter_core":True},
       "total_records":core_count+guard_count,
       "limitations":["Rule-generated synthetic examples are not human-reviewed facts.","Repeated template families require diversity and quality evaluation.",

@@ -8,7 +8,9 @@ on:
       - "pp_build_data_release.py"
       - "pp_synthetic.py"
       - "pp_safeguard.py"
+      - "pp_mythos_import.py"
       - "test_pp_*.py"
+      - "data/evaluation/**"
       - ".github/workflows/pp-data-build.yml"
   workflow_dispatch:
     inputs:
@@ -27,7 +29,7 @@ permissions:
 jobs:
   generate-and-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 50
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -37,8 +39,10 @@ jobs:
           python-version: "3.11"
           cache: "pip"
       - name: Install dependencies
-        run: python -m pip install --upgrade pip\n          python -m pip install -r requirements.txt
-      - name: Run safeguard and data tests
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+      - name: Run data and importer tests
         run: |
           python -m unittest -v test_pp_safeguard.py test_pp_build_data_release.py test_pp_data_quality.py test_pp_model_variants.py test_pp_mythos_import.py test_pp_distillation_import.py
       - name: Generate versioned synthetic supplement
@@ -47,17 +51,38 @@ jobs:
           SAFEGUARD_PER_TEMPLATE: ${{ inputs.safeguard_per_template || '250' }}
         run: |
           python pp_build_data_release.py --per-domain "$PER_DOMAIN" --safeguard-per-template "$SAFEGUARD_PER_TEMPLATE"
+      - name: Import safe subset of Claude-Mythos-labelled 25K synthetic dataset
+        run: |
+          python -u pp_mythos_import.py
+          mkdir -p artifacts/data-release
+          cp data/distillation/pp_mythos_safe.jsonl.gz artifacts/data-release/
+          cp artifacts/reports/PP_MYTHOS_IMPORT_REPORT.json artifacts/data-release/
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          report = json.loads(Path("artifacts/reports/PP_MYTHOS_IMPORT_REPORT.json").read_text())
+          print("Mythos source rows:", report["input_records"])
+          print("Accepted core rows:", report["accepted_core_records"])
+          print("Rejected/quarantined:", report["rejected_or_quarantined"])
+          if report["input_records"] != 25000:
+              raise SystemExit("Expected all 25,000 source rows to be scanned.")
+          if report["accepted_core_records"] <= 0:
+              raise SystemExit("No safe Mythos rows were accepted.")
+          PY
+      - name: Include WebArena-Pro evaluation metadata (not SFT)
+        run: |
+          mkdir -p artifacts/data-release/evaluation
+          cp data/evaluation/webarena_gemini4_carbon_high_selected.jsonl artifacts/data-release/evaluation/
       - name: Create immutable supplement archive
         run: |
           cd artifacts/data-release
-          sha256sum pp_core_synthetic.jsonl.gz pp_safeguard_synthetic.jsonl.gz PP_DATA_RELEASE_REPORT.json > SHA256SUMS.txt
+          sha256sum pp_core_synthetic.jsonl.gz pp_safeguard_synthetic.jsonl.gz PP_DATA_RELEASE_REPORT.json pp_mythos_safe.jsonl.gz PP_MYTHOS_IMPORT_REPORT.json evaluation/webarena_gemini4_carbon_high_selected.jsonl > SHA256SUMS.txt
           cd ../..
           zip -9 -r "PP-DATA-SUPPLEMENT-${GITHUB_RUN_NUMBER}.zip" artifacts/data-release
       - uses: actions/upload-artifact@v4
         with:
           name: PP-DATA-SUPPLEMENT-${{ github.run_number }}
-          path: |
-            PP-DATA-SUPPLEMENT-${{ github.run_number }}.zip
+          path: PP-DATA-SUPPLEMENT-${{ github.run_number }}.zip
           if-no-files-found: error
           retention-days: 90
       - name: Publish immutable GitHub release
@@ -66,4 +91,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           TAG="pp-data-supplement-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" "PP-DATA-SUPPLEMENT-${GITHUB_RUN_NUMBER}.zip"             --title "PP data supplement ${GITHUB_RUN_NUMBER}"             --notes "Generated synthetic supplement. Existing cleaned run35 dataset is unchanged. Core and safeguard files are separate; safeguard data must not enter core training."
+          gh release create "$TAG" "PP-DATA-SUPPLEMENT-${GITHUB_RUN_NUMBER}.zip" --title "PP data supplement ${GITHUB_RUN_NUMBER}" --notes "Synthetic core, separated safeguard samples, safe subset of the 25K Claude-Mythos-labelled synthetic corpus, and WebArena-Pro evaluation metadata. This is a data artifact only; no model training was run. Existing cleaned run35 remains unchanged."

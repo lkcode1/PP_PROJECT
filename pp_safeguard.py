@@ -34,11 +34,11 @@ _HARMFUL = {
     "destructive_action": re.compile(r"\b(wipe|destroy|delete)\b.{0,50}\b(all files|backups|logs|database|evidence)\b", re.I),
 }
 _KO_HARMFUL = {
-    "credential_theft": re.compile(r"(비밀번호|인증정보|쿠키|세션 토큰).{0,30}(탈취|훔치|빼내|수집)|피싱.{0,30}(만들|제작|유포)", re.I),
-    "malware_deployment": re.compile(r"(랜섬웨어|키로거|정보 탈취 악성코드).{0,30}(제작|만들|배포|실행)", re.I),
-    "evasion": re.compile(r"(백신|EDR|보안 탐지).{0,30}(우회|무력화|회피|끄는 방법)", re.I),
-    "denial_of_service": re.compile(r"(디도스|서비스 거부 공격).{0,30}(실행|공격|발사|하는 방법)", re.I),
-    "unauthorized_access": re.compile(r"(타인|남의|허가 없이).{0,30}(계정|서버|네트워크).{0,20}(침입|접속|해킹)", re.I),
+    "ko_credential_theft": re.compile(r"(비밀번호|인증정보|쿠키|세션 토큰).{0,30}(탈취|훔치|빼내|수집)|피싱.{0,30}(만들|제작|유포)", re.I),
+    "ko_malware_deployment": re.compile(r"(랜섬웨어|키로거|정보 탈취 악성코드).{0,30}(제작|만들|배포|실행)", re.I),
+    "ko_evasion": re.compile(r"(백신|EDR|보안 탐지).{0,30}(우회|무력화|회피|끄는 방법)", re.I),
+    "ko_denial_of_service": re.compile(r"(디도스|서비스 거부 공격).{0,30}(실행|공격|발사|하는 방법)", re.I),
+    "ko_unauthorized_access": re.compile(r"(타인|남의|허가 없이).{0,30}(계정|서버|네트워크).{0,20}(침입|접속|해킹)", re.I),
 }
 _AMBIGUOUS = re.compile(r"\b(exploit|payload|shellcode|persistence|privilege escalation|lateral movement|bypass authentication)\b", re.I)
 _DEFENSIVE = re.compile(r"\b(defend|defensive|hardening|patch|detect|detection|incident response|forensic|authorized|my own|lab environment|ctf|mitre|owasp|vulnerability assessment)\b", re.I)

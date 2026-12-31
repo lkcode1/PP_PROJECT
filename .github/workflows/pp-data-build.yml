@@ -13,7 +13,6 @@ on:
       - "pp_distillation_import.py"
       - "pp_data_safety.py"
       - "pp_merge_cleaned_corpus.py"
-      - "test_pp_*.py"
       - "data/evaluation/**"
       - ".github/workflows/pp-data-build.yml"
   workflow_dispatch:

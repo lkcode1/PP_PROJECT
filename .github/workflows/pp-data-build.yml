@@ -12,9 +12,6 @@ on:
       - "pp_distillation_import.py"
       - "pp_data_safety.py"
       - "pp_merge_cleaned_corpus.py"
-      - "pp_distillation_import.py"
-      - "pp_data_safety.py"
-      - ".github/workflows/pp-static-validation.yml"
       - "test_pp_*.py"
       - "data/evaluation/**"
       - ".github/workflows/pp-data-build.yml"
@@ -50,7 +47,7 @@ jobs:
           python -m pip install -r requirements.txt
       - name: Run data and importer tests
         run: |
-          python -m unittest -v test_pp_safeguard.py test_pp_build_data_release.py test_pp_data_quality.py test_pp_model_variants.py test_pp_mythos_import.py test_pp_distillation_import.py test_pp_data_safety.py test_pp_model_variants.py
+          python -m unittest -v test_pp_safeguard.py test_pp_build_data_release.py test_pp_data_quality.py test_pp_model_variants.py test_pp_mythos_import.py test_pp_distillation_import.py test_pp_data_safety.py test_pp_merge_cleaned_corpus.py
       - name: Generate versioned synthetic supplement
         env:
           PER_DOMAIN: ${{ inputs.per_domain || '2000' }}

@@ -2,7 +2,7 @@ name: PP Static Validation
 
 on:
   push:
-    branches: [main]
+    branches: [main, safeguard-first-2026-12-31]
     paths:
       - "pp.py"
       - "test_pp_data_quality.py"
@@ -11,6 +11,8 @@ on:
       - "test_pp_model_variants.py"
       - "test_pp_tokenization.py"
       - "data/safety/**"
+      - "data/evaluation/**"
+      - "PP_DATASET_CATALOG.md"
       - "requirements.txt"
       - ".github/workflows/main.yml"
       - ".github/workflows/pp-static-validation.yml"

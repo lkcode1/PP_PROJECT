@@ -150,7 +150,7 @@ jobs:
       - name: Create immutable supplement archive
         run: |
           cd artifacts/data-release
-          sha256sum pp_core_synthetic.jsonl.gz pp_safeguard_synthetic.jsonl.gz PP_DATA_RELEASE_REPORT.json pp_mythos_safe.jsonl.gz PP_MYTHOS_IMPORT_REPORT.json DATA_MERGE_AUDIT_REPORT.json PP_DISTILLATION_IMPORT_REPORT.json cleaned_train_balanced.jsonl.gz cleaned_val_balanced.jsonl.gz evaluation/webarena_gemini4_carbon_high_selected.jsonl > SHA256SUMS.txt
+          sha256sum pp_core_synthetic.jsonl.gz pp_safeguard_synthetic.jsonl.gz PP_DATA_RELEASE_REPORT.json pp_mythos_safe.jsonl.gz PP_MYTHOS_IMPORT_REPORT.json DATA_MERGE_AUDIT_REPORT.json PP_DISTILLATION_IMPORT_REPORT.json PUBLIC_DATASET_IMPORT_REPORT.json cleaned_train_balanced.jsonl.gz cleaned_val_balanced.jsonl.gz evaluation/webarena_gemini4_carbon_high_selected.jsonl > SHA256SUMS.txt
           cd ../..
           zip -9 -r "PP-DATA-SUPPLEMENT-${GITHUB_RUN_NUMBER}.zip" artifacts/data-release
       - uses: actions/upload-artifact@v4

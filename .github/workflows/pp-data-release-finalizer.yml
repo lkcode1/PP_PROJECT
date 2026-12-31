@@ -34,12 +34,17 @@ jobs:
             sleep 60
           done
           RUN_JSON=$(gh run list --workflow pp-data-build.yml --branch safeguard-first-2026-12-31 --limit 10 --json databaseId,number,status,conclusion,createdAt)
-          SELECTED=$(echo "$RUN_JSON" | jq -c '[.[] | select(.status=="completed" and .conclusion=="success")] | sort_by(.createdAt) | last')
-          if [ "$SELECTED" = "null" ] || [ -z "$SELECTED" ]; then
-            echo "No successful full data build is available."
-            echo "$RUN_JSON"
+          LATEST=$(echo "$RUN_JSON" | jq -c 'sort_by(.createdAt) | last')
+          if [ "$LATEST" = "null" ] || [ -z "$LATEST" ]; then
+            echo "No full data build is available."
             exit 1
           fi
+          if [ "$(echo "$LATEST" | jq -r .status)" != "completed" ] || [ "$(echo "$LATEST" | jq -r .conclusion)" != "success" ]; then
+            echo "The latest full data build did not succeed; refusing to publish an older dataset."
+            echo "$LATEST"
+            exit 1
+          fi
+          SELECTED="$LATEST"
           echo "RUN_ID=$(echo "$SELECTED" | jq -r .databaseId)" >> "$GITHUB_ENV"
           echo "RUN_NUMBER=$(echo "$SELECTED" | jq -r .number)" >> "$GITHUB_ENV"
       - name: Download completed data artifact

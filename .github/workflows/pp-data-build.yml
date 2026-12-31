@@ -11,6 +11,9 @@ on:
       - "pp_mythos_import.py"
       - "pp_distillation_import.py"
       - "pp_data_safety.py"
+      - "pp_merge_cleaned_corpus.py"
+      - "pp_distillation_import.py"
+      - "pp_data_safety.py"
       - ".github/workflows/pp-static-validation.yml"
       - "test_pp_*.py"
       - "data/evaluation/**"
@@ -32,7 +35,7 @@ permissions:
 jobs:
   generate-and-audit:
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 240
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,7 +50,7 @@ jobs:
           python -m pip install -r requirements.txt
       - name: Run data and importer tests
         run: |
-          python -m unittest -v test_pp_safeguard.py test_pp_build_data_release.py test_pp_data_quality.py test_pp_model_variants.py test_pp_mythos_import.py test_pp_distillation_import.py test_pp_data_safety.py
+          python -m unittest -v test_pp_safeguard.py test_pp_build_data_release.py test_pp_data_quality.py test_pp_model_variants.py test_pp_mythos_import.py test_pp_distillation_import.py test_pp_data_safety.py test_pp_model_variants.py
       - name: Generate versioned synthetic supplement
         env:
           PER_DOMAIN: ${{ inputs.per_domain || '2000' }}
@@ -72,6 +75,59 @@ jobs:
           if report["accepted_core_records"] <= 0:
               raise SystemExit("No safe Mythos rows were accepted.")
           PY
+      - name: Download and verify immutable run35 baseline
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          mkdir -p artifacts/base35
+          gh release download pp-cleaned-2026-12-30-run35 --pattern pp-cleaned-data.zip --dir artifacts/base35
+          echo "ef85af930e44079f8ccc8497ef11e931fd82c401d2584bf5a9e5c15687ae1c9d  artifacts/base35/pp-cleaned-data.zip" | sha256sum --check
+          mkdir -p artifacts/base35/extracted
+          unzip -q artifacts/base35/pp-cleaned-data.zip -d artifacts/base35/extracted
+          echo "Verified run35 baseline and extracted without modifying the source release."
+      - name: Stream all eligible Manusagents JSONL shards
+        run: |
+          python -u pp_distillation_import.py
+          test -s data/distillation/pp_distillation_train.jsonl.gz
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          p=Path("artifacts/reports/PP_DISTILLATION_IMPORT_REPORT.json")
+          r=json.loads(p.read_text())
+          print("Manusagents input scanned:",r["input_records_scanned"])
+          print("Manusagents accepted:",r["accepted_records"])
+          print("Manusagents rejected:",sum(r["rejected_counts"].values()))
+          print("Sources:",len(r["source_counts"]))
+          if r["input_records_scanned"] < 1:
+              raise SystemExit("No Manusagents rows were scanned.")
+          if r["accepted_records"] < 1:
+              raise SystemExit("No safe Manusagents records were accepted.")
+          PY
+      - name: Merge run35 plus approved non-archive data and exact-deduplicate
+        run: |
+          python -u pp_merge_cleaned_corpus.py \
+            --base-dir artifacts/base35/extracted \
+            --supplement artifacts/data-release/pp_core_synthetic.jsonl.gz \
+            --supplement data/distillation/pp_mythos_safe.jsonl.gz \
+            --supplement data/distillation/pp_distillation_train.jsonl.gz
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          r=json.loads(Path("artifacts/reports/DATA_MERGE_AUDIT_REPORT.json").read_text())
+          print("Merged train:",r["split_counts"]["train"])
+          print("Merged validation:",r["split_counts"]["validation"])
+          print("Total accepted:",r["accepted_records"])
+          print("Archive included:",r["archive_included"])
+          print("Quality gate:",r["quality_gate"])
+          assert r["archive_included"] is False
+          assert r["evaluation_metadata_included"] is False
+          assert r["quality_gate"]["passed"] is True
+          PY
+          cp artifacts/reports/DATA_MERGE_AUDIT_REPORT.json artifacts/data-release/
+          cp artifacts/reports/PP_DISTILLATION_IMPORT_REPORT.json artifacts/data-release/
+          cp artifacts/processed/cleaned_train_balanced.jsonl.gz artifacts/data-release/
+          cp artifacts/processed/cleaned_val_balanced.jsonl.gz artifacts/data-release/
       - name: Include WebArena-Pro evaluation metadata (not SFT)
         run: |
           mkdir -p artifacts/data-release/evaluation
@@ -79,7 +135,7 @@ jobs:
       - name: Create immutable supplement archive
         run: |
           cd artifacts/data-release
-          sha256sum pp_core_synthetic.jsonl.gz pp_safeguard_synthetic.jsonl.gz PP_DATA_RELEASE_REPORT.json pp_mythos_safe.jsonl.gz PP_MYTHOS_IMPORT_REPORT.json evaluation/webarena_gemini4_carbon_high_selected.jsonl > SHA256SUMS.txt
+          sha256sum pp_core_synthetic.jsonl.gz pp_safeguard_synthetic.jsonl.gz PP_DATA_RELEASE_REPORT.json pp_mythos_safe.jsonl.gz PP_MYTHOS_IMPORT_REPORT.json DATA_MERGE_AUDIT_REPORT.json PP_DISTILLATION_IMPORT_REPORT.json cleaned_train_balanced.jsonl.gz cleaned_val_balanced.jsonl.gz evaluation/webarena_gemini4_carbon_high_selected.jsonl > SHA256SUMS.txt
           cd ../..
           zip -9 -r "PP-DATA-SUPPLEMENT-${GITHUB_RUN_NUMBER}.zip" artifacts/data-release
       - uses: actions/upload-artifact@v4
@@ -94,4 +150,4 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           TAG="pp-data-supplement-${GITHUB_RUN_NUMBER}"
-          gh release create "$TAG" "PP-DATA-SUPPLEMENT-${GITHUB_RUN_NUMBER}.zip" --title "PP data supplement ${GITHUB_RUN_NUMBER}" --notes "Synthetic core, separated safeguard samples, safe subset of the 25K Claude-Mythos-labelled synthetic corpus, and WebArena-Pro evaluation metadata. This is a data artifact only; no model training was run. Existing cleaned run35 remains unchanged."
+          gh release create "$TAG" "PP-DATA-SUPPLEMENT-${GITHUB_RUN_NUMBER}.zip" artifacts/data-release/cleaned_train_balanced.jsonl.gz artifacts/data-release/cleaned_val_balanced.jsonl.gz artifacts/data-release/DATA_MERGE_AUDIT_REPORT.json artifacts/data-release/PP_DISTILLATION_IMPORT_REPORT.json --title "PP data supplement ${GITHUB_RUN_NUMBER}" --notes "Synthetic core, isolated safeguard-only samples, safety-screened Mythos-labelled synthetic text, WebArena evaluation metadata (not SFT), and a newly merged run35 + safe non-archive Manusagents corpus. The merged train/validation assets and audit reports are new immutable artifacts. Archived content and evaluation metadata are excluded from SFT. No model training was run. Existing run35 remains unchanged."

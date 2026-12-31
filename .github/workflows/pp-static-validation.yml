@@ -11,6 +11,8 @@ on:
       - "test_pp_model_variants.py"
       - "test_pp_tokenization.py"
       - "pp_mythos_import.py"
+      - "pp_data_safety.py"
+      - "test_pp_data_safety.py"
       - "test_pp_mythos_import.py"
       - "data/safety/**"
       - "data/evaluation/**"
@@ -42,7 +44,7 @@ jobs:
           python -m py_compile pp.py pp_distillation_import.py test_pp_distillation_import.py test_pp_model_variants.py test_pp_tokenization.py test_pp_mythos_import.py pp_mythos_import.py test_pp_mythos_import.py
 
       - name: Run data quality unit tests
-        run: python -m unittest -v test_pp_data_quality.py test_pp_distillation_import.py test_pp_model_variants.py test_pp_tokenization.py
+        run: python -m unittest -v test_pp_data_quality.py test_pp_data_safety.py test_pp_distillation_import.py test_pp_model_variants.py test_pp_tokenization.py test_pp_mythos_import.py
 
       - name: Verify all fixed tier parameter targets
         run: |

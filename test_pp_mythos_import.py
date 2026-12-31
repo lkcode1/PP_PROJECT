@@ -1,3 +1,4 @@
+"""Regression tests for safe Mythos-labelled dataset import."""
 import unittest
 from pp_mythos_import import classify
 

@@ -156,9 +156,10 @@ def make_record(row: dict[str, Any], source_hint: str | None = None) -> tuple[di
         return None, "response_too_short"
     if len(instruction) + len(response) > 100_000:
         return None, "record_too_long"
-    if EMAIL.search(instruction) or EMAIL.search(response):
-        return None, "obvious_email_pii"
     category = canonical_category(row.get("category") or "reasoning")
+    accepted, safety_reason, _fingerprint = screen_record(instruction, response, category)
+    if not accepted:
+        return None, safety_reason
     language = detect_language(instruction + "\n" + response)
     record = {
         "instruction": instruction,
@@ -189,7 +190,7 @@ def _list_jsonl_files():
         lower = path.lower()
         if not lower.startswith("data/") or not lower.endswith((".jsonl", ".ndjson")):
             continue
-        if "/archives/" in lower or lower.endswith(MODEL_ARTIFACT_EXTENSIONS):
+        if any(part in lower for part in ("/archives/", "/archive/")) or lower.endswith(MODEL_ARTIFACT_EXTENSIONS):
             continue
         selected.append(path)
     return sorted(selected)
